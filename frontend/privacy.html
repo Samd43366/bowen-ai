@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="page">
+    <p><a href="/">Back to the assistant</a></p>
+    <h1>Privacy</h1>
+    <p>This is a demonstration project. It has no accounts and asks for no personal details.</p>
+
+    <h2>What is stored</h2>
+    <ul>
+      <li><strong>Documents you add.</strong> The extracted text of each document, split into sections, with a numeric representation of each section used for search. Stored only for your browser session.</li>
+      <li><strong>A random session token.</strong> It lives in your browser. The server keeps only a hash of it.</li>
+      <li><strong>Not stored:</strong> your questions and the answers. They are not saved on the server, and the conversation you see is held in the page only.</li>
+    </ul>
+
+    <h2>How long</h2>
+    <p>Uploads and the session are deleted automatically 24 hours after the session starts, or immediately when you choose "Delete my uploads now". The shared sample documents are not personal data and stay.</p>
+
+    <h2>Who else sees your text</h2>
+    <p>To answer a question, the app sends the text of your question and the matching passages to a language-model provider (Groq). To make a document searchable, it sends the document's text to an embedding provider (Google's Gemini API). Those providers process the text under their own terms. Don't upload anything confidential, personal or sensitive.</p>
+    <p>The hosting provider may keep standard request logs, such as IP addresses and timestamps. The app uses your IP address in memory only, to limit how many requests one visitor can make.</p>
+
+    <h2>Independent project</h2>
+    <p class="disclaimer-text" id="disclaimer"></p>
+  </main>
+  <script src="/privacy.js"></script>
+</body>
+</html>

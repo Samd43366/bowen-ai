@@ -1,63 +1,66 @@
-from app.services.retriever import retrieve_relevant_chunks
-from app.services.llm_services import generate_answer_stream_with_groq, contextualize_query
-from app.services.firestore_services import get_all_actionable_links
-import json
+"""The question-answering pipeline. Yields plain dict events; the route turns them into NDJSON.
+
+Events: {"type": "sources"|"token"|"done"|"error", ...}
+"""
+
+import logging
+from collections.abc import AsyncIterator
+
+from app.config import settings
+from app.services import llm
+from app.services.embeddings import EmbeddingError
+from app.services.retrieval import retrieve
+
+log = logging.getLogger("bowenai.rag")
 
 
-async def answer_user_question_stream(question: str, history: list = None, user_profile: dict = None):
-    """
-    Full Async RAG pipeline yielding NDJSON chunks:
-    history -> contextualize query -> retrieve chunks -> build context -> generate answer streaming
-    """
-    standalone_query = await contextualize_query(question, history)
-    
-    chunks = await retrieve_relevant_chunks(standalone_query, limit=8)
+def no_answer_message() -> str:
+    return f"I couldn't find anything in the documents about that. {settings.HANDOVER_TEXT}"
 
-    context = ""
-    if chunks:
-        unique_sources = set()
-        for chunk in chunks:
-            unique_sources.add(chunk['filename'])
-            
-        context = "KNOWLEDGE BASE DOCUMENTS:\n\n" + "\n\n".join(
-            [
-                f"[Source: {chunk['filename']} | Category: {chunk.get('category', 'General')} | Chunk {chunk['chunk_index']}]\n{chunk['text']}"
-                for chunk in chunks
-            ]
-        ) + "\n\n"
-        
-        # Emit the sources event first so UI can display them
-        yield json.dumps({"type": "sources", "data": list(unique_sources)}) + "\n"
 
-    # Fetch relevant actionable links for possible walkthroughs
+def _excerpt(content: str, limit: int = 420) -> str:
+    """Drop the stored 'Title › Section' header line and shorten for display."""
+    head, sep, body = content.partition("\n\n")
+    text = body if sep else head
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
+async def answer_stream(question: str, history: list[dict], owner: str) -> AsyncIterator[dict]:
     try:
-        all_links = get_all_actionable_links()
-        query_lower = standalone_query.lower()
-        if all_links:
-            # Simple keyword filtering for relevance
-            relevant_links = []
-            for link in all_links:
-                title = link.get('title', '').lower()
-                desc = link.get('description', '').lower()
-                # If query contains link keywords or vice versa
-                if any(word in query_lower for word in title.split()) or \
-                   any(word in query_lower for word in desc.split()) or \
-                   (len(all_links) < 3): # Always show a few if list is very small
-                    relevant_links.append(link)
-            
-            if relevant_links:
-                context += "RELEVANT ACTIONABLE LINKS & WALKTHROUGHS:\n"
-                for link in relevant_links:
-                    context += f"- Title: {link.get('title')}\n  URL: {link.get('url')}\n  Description: {link.get('description')}\n"
-                    if link.get("walkthrough"):
-                        context += f"  Walkthrough Steps: {json.dumps(link.get('walkthrough'))}\n"
-                context += "\n"
-    except Exception as e:
-        print(f"Failed to fetch actionable links: {e}")
+        standalone = await llm.contextualize(question, history)
+        chunks = await retrieve(standalone, owner, settings.TOP_K)
+    except EmbeddingError:
+        yield {"type": "error", "message": "Search is unavailable right now. Try again in a minute."}
+        return
+    except Exception:
+        log.exception("retrieval failed")
+        yield {"type": "error", "message": "Something went wrong while searching the documents."}
+        return
 
-    # Stream the LLM response tokens directly
-    async for text_chunk in generate_answer_stream_with_groq(question, context, history, user_profile=user_profile):
-        yield json.dumps({"type": "token", "content": text_chunk}) + "\n"
-        
-    # Finally, signal completion
-    yield json.dumps({"type": "done"}) + "\n"
+    yield {
+        "type": "sources",
+        "data": [
+            {
+                "n": i,
+                "doc_key": c["doc_key"],
+                "title": c["title"],
+                "chunk_index": c["chunk_index"],
+                "score": round(float(c["score"]), 5),
+                "excerpt": _excerpt(c["content"]),
+            }
+            for i, c in enumerate(chunks, 1)
+        ],
+    }
+
+    if not chunks:
+        yield {"type": "token", "content": no_answer_message()}
+        yield {"type": "done"}
+        return
+
+    try:
+        async for piece in llm.stream_answer(question, history, chunks):
+            yield {"type": "token", "content": piece}
+    except llm.LLMError as exc:
+        yield {"type": "error", "message": str(exc)}
+        return
+    yield {"type": "done"}

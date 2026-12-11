@@ -1,675 +1,418 @@
-console.log("APP.JS STARTING");
-const { useState, useEffect, useRef } = React;
+(() => {
+  "use strict";
 
-function Input({ icon, type, placeholder, name, value, onChange }) {
-    return (
-        <div className="input-group">
-            <input
-                className="input-field"
-                type={type}
-                placeholder={placeholder}
-                name={name}
-                value={value}
-                onChange={onChange}
-                required
-            />
-            <i className={`fas ${icon} input-icon`}></i>
-        </div>
-    );
-}
+  const SESSION_KEY = "bowenai.session";
+  const $ = (id) => document.getElementById(id);
 
-function TopAlert({ message, type }) {
-    if (!message) return null;
-    const style = {
-        padding: '0.75rem',
-        borderRadius: '8px',
-        marginBottom: '1.5rem',
-        fontSize: '0.9rem',
-        textAlign: 'center',
-        background: type === 'error' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.1)',
-        border: `1px solid ${type === 'error' ? 'rgba(239, 68, 68, 0.3)' : 'rgba(34, 197, 94, 0.3)'}`,
-        color: type === 'error' ? '#fca5a5' : '#86efac'
-    };
-    return <div style={style}>{message}</div>;
-}
+  const el = (tag, attrs = {}, ...kids) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = value;
+      else node.setAttribute(key, value);
+    }
+    node.append(...kids);
+    return node;
+  };
 
-function OTPPopup({ email, onVerify, onResend, onCancel }) {
-    const [otp, setOtp] = useState(['', '', '', '', '', '']);
-    const inputs = useRef([]);
+  const store = {
+    get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+    del: (k) => { try { localStorage.removeItem(k); } catch { /* private mode */ } },
+  };
 
-    const handleChange = (e, index) => {
-        const val = e.target.value;
-        if (isNaN(val)) return;
+  const state = { config: null, token: null, history: [], busy: false, turns: 0 };
 
-        const newOtp = [...otp];
-        newOtp[index] = val.substring(val.length - 1);
-        setOtp(newOtp);
+  const PURIFY = {
+    FORBID_ATTR: ["style"],
+    FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "iframe", "img", "svg", "math"],
+    ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|tel:)/i,
+  };
+  DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+    if (node.tagName === "A") {
+      node.setAttribute("target", "_blank");
+      node.setAttribute("rel", "noopener noreferrer");
+    }
+  });
 
-        // Move to next input
-        if (val && index < 5) {
-            inputs.current[index + 1].focus();
-        }
-    };
+  /* ---------- helpers ---------- */
 
-    const handleKeyDown = (e, index) => {
-        if (e.key === 'Backspace' && !otp[index] && index > 0) {
-            inputs.current[index - 1].focus();
-        }
-    };
+  let statusTimer = 0;
+  function setStatus(message, bad = false) {
+    const node = $("status");
+    node.textContent = message;
+    node.classList.toggle("bad", bad);
+    clearTimeout(statusTimer);
+    if (message && !bad) statusTimer = setTimeout(() => { node.textContent = ""; }, 7000);
+  }
 
-    const handleVerifyCode = () => {
-        const code = otp.join('');
-        if (code.length === 6) {
-            onVerify(code);
+  async function errorText(res) {
+    try {
+      const body = await res.json();
+      if (typeof body.detail === "string") return body.detail;
+      if (typeof body.error === "string") {
+        return res.status === 429 ? "Too many requests. Wait a minute and try again." : body.error;
+      }
+      if (Array.isArray(body.detail)) return "Check your input and try again.";
+    } catch { /* not JSON */ }
+    return res.status === 429 ? "Too many requests. Wait a minute and try again." : `Request failed (${res.status}).`;
+  }
+
+  function loadSession() {
+    try {
+      const raw = store.get(SESSION_KEY);
+      if (!raw) return;
+      const session = JSON.parse(raw);
+      if (session.token && Date.parse(session.expires_at) > Date.now()) state.token = session.token;
+      else store.del(SESSION_KEY);
+    } catch { store.del(SESSION_KEY); }
+  }
+
+  function dropSession() {
+    state.token = null;
+    store.del(SESSION_KEY);
+  }
+
+  async function api(path, options = {}) {
+    const headers = { ...(options.headers || {}) };
+    if (state.token) headers["X-Session-Token"] = state.token;
+    const res = await fetch(path, { ...options, headers });
+    if (res.status === 401 && state.token) {
+      dropSession();
+      refreshDocuments();
+    }
+    return res;
+  }
+
+  async function ensureSession() {
+    if (state.token) return;
+    const res = await fetch("/api/session", { method: "POST" });
+    if (!res.ok) throw new Error(await errorText(res));
+    const session = await res.json();
+    state.token = session.token;
+    store.set(SESSION_KEY, JSON.stringify(session));
+  }
+
+  /* ---------- library ---------- */
+
+  function docItem(doc, removable) {
+    const item = el("li", {}, el("span", { class: "title", text: doc.title }));
+    if (removable) {
+      const button = el("button", { class: "link", type: "button", text: "Remove", "aria-label": `Remove ${doc.title}` });
+      button.addEventListener("click", () => removeDocument(doc));
+      item.append(button);
+    }
+    return item;
+  }
+
+  async function refreshDocuments() {
+    const res = await api("/api/documents");
+    if (!res.ok) { setStatus(await errorText(res), true); return; }
+    const { documents } = await res.json();
+    const demo = documents.filter((d) => d.scope === "demo");
+    const own = documents.filter((d) => d.scope === "own");
+
+    $("demo-count").textContent = demo.length ? `(${demo.length})` : "";
+    $("demo-list").replaceChildren(...demo.map((d) => docItem(d, false)));
+    $("demo-docs").hidden = demo.length === 0;
+    $("own-list").replaceChildren(...own.map((d) => docItem(d, true)));
+    $("own-empty").hidden = own.length > 0;
+    $("wipe").hidden = !state.token;
+    $("pick").disabled = own.length >= state.config.limits.max_docs;
+  }
+
+  async function removeDocument(doc) {
+    const res = await api(`/api/documents/${doc.id}`, { method: "DELETE" });
+    if (!res.ok && res.status !== 404) { setStatus(await errorText(res), true); return; }
+    setStatus(`Removed ${doc.title}.`);
+    refreshDocuments();
+  }
+
+  async function upload(file) {
+    const { max_upload_bytes: maxBytes, extensions } = state.config.limits;
+    const ext = file.name.includes(".") ? "." + file.name.split(".").pop().toLowerCase() : "";
+    if (!extensions.includes(ext)) { setStatus(`Unsupported file type. Use ${extensions.join(", ")}.`, true); return; }
+    if (file.size > maxBytes) { setStatus(`${file.name} is larger than ${Math.round(maxBytes / 1e6)} MB.`, true); return; }
+
+    $("pick").disabled = true;
+    setStatus(`Adding ${file.name}…`);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await ensureSession();
+        const body = new FormData();
+        body.append("file", file);
+        const res = await api("/api/documents", { method: "POST", body });
+        if (res.status === 401 && attempt === 0) continue; // session expired: start a fresh one and retry once
+        if (!res.ok) { setStatus(`Couldn't add ${file.name}. ${await errorText(res)}`, true); return; }
+        setStatus(`Added ${file.name}. You can ask about it now.`);
+        return;
+      }
+    } catch (err) {
+      setStatus(`Couldn't add ${file.name}. ${err.message}`, true);
+    } finally {
+      await refreshDocuments();
+    }
+  }
+
+  async function wipe() {
+    if (!window.confirm("Delete everything you uploaded in this session?")) return;
+    const res = await api("/api/session", { method: "DELETE" });
+    if (!res.ok && res.status !== 401) { setStatus(await errorText(res), true); return; }
+    dropSession();
+    setStatus("Your uploads were deleted.");
+    refreshDocuments();
+  }
+
+  /* ---------- answers ---------- */
+
+  function renderMarkdown(target, markdown) {
+    target.innerHTML = DOMPurify.sanitize(marked.parse(markdown, { gfm: true, breaks: false }), PURIFY);
+  }
+
+  function linkCitations(root, sources, turnId) {
+    const known = new Set(sources.map((s) => s.n));
+    const cited = new Set();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => (node.parentElement.closest("code, pre, a") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+
+    for (const node of nodes) {
+      const text = node.nodeValue;
+      const pattern = /\[(\d{1,2})\]/g;
+      if (!pattern.test(text)) continue;
+      pattern.lastIndex = 0;
+      const fragment = document.createDocumentFragment();
+      let last = 0;
+      let match;
+      while ((match = pattern.exec(text))) {
+        const n = Number(match[1]);
+        fragment.append(text.slice(last, match.index));
+        if (known.has(n)) {
+          cited.add(n);
+          fragment.append(el("button", { class: "cite", type: "button", "data-target": `src-${turnId}-${n}`, "aria-label": `Show source ${n}`, text: String(n) }));
         } else {
-            alert('Please enter a 6-digit code');
+          fragment.append(match[0]);
         }
-    };
+        last = match.index + match[0].length;
+      }
+      fragment.append(text.slice(last));
+      node.replaceWith(fragment);
+    }
+    return cited;
+  }
 
-    return (
-        <div className="overlay" style={{ animation: 'fadeIn 0.3s forwards' }}>
-            <div className="otp-popup">
-                <i className="fas fa-shield-halved otp-icon"></i>
-                <h3>Authenticate OTP</h3>
-                <p>We've sent a 6-digit verification code to <br /><strong>{email || 'your email'}</strong></p>
-
-                <div className="otp-inputs">
-                    {otp.map((digit, index) => (
-                        <input
-                            key={index}
-                            type="text"
-                            maxLength="1"
-                            className="otp-digit"
-                            value={digit}
-                            onChange={(e) => handleChange(e, index)}
-                            onKeyDown={(e) => handleKeyDown(e, index)}
-                            ref={(el) => (inputs.current[index] = el)}
-                        />
-                    ))}
-                </div>
-
-                {/* BIG Button for submit */}
-                <button className="btn btn-primary" onClick={handleVerifyCode} style={{ padding: '1.2rem', fontSize: '1.1rem' }}>
-                    <i className="fas fa-check-circle"></i> Verify Content
-                </button>
-
-                {/* SMALL Button to resend */}
-                <button className="btn-resend" onClick={onResend}>
-                    Didn't receive it? Resend OTP
-                </button>
-
-                <div style={{ marginTop: '1.5rem', cursor: 'pointer', color: 'var(--text-muted)', fontSize: '0.8rem' }} onClick={onCancel}>
-                    <i className="fas fa-arrow-left"></i> Back to sign in
-                </div>
-            </div>
-        </div>
+  function sourceItem(source, turnId) {
+    return el(
+      "details", { id: `src-${turnId}-${source.n}` },
+      el("summary", { text: `[${source.n}] ${source.title}` }),
+      el("blockquote", { text: source.excerpt }),
     );
-}
+  }
 
-function AuthApp({ onLogin, toggleTheme, isDarkMode }) {
-    const [view, setView] = useState('login'); // 'login' or 'register'
-    const [showOTP, setShowOTP] = useState(false);
-    const [formData, setFormData] = useState({ name: '', email: '', password: '' });
-    const [loading, setLoading] = useState(false);
-    const [alertMsg, setAlertMsg] = useState({ text: '', type: '' });
+  function renderSources(slot, sources, cited, turnId) {
+    slot.replaceChildren();
+    if (!sources.length) return;
+    const section = el("section", { class: "sources", "aria-label": "Sources" });
+    const used = sources.filter((s) => cited.has(s.n));
+    const rest = sources.filter((s) => !cited.has(s.n));
 
-    const handleInput = (e) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
-    };
-
-    const handleRegisterSubmit = async (e) => {
-        e.preventDefault();
-        setLoading(true);
-        setAlertMsg({ text: '', type: '' });
-
-        try {
-            const res = await fetch('/auth/register', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    full_name: formData.name,
-                    email: formData.email,
-                    password: formData.password
-                })
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'Registration failed');
-
-            setAlertMsg({ text: data.message, type: 'success' });
-            setShowOTP(true);
-        } catch (err) {
-            setAlertMsg({ text: err.message, type: 'error' });
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleLoginSubmit = async (e) => {
-        e.preventDefault();
-        setLoading(true);
-        setAlertMsg({ text: '', type: '' });
-
-        try {
-            const res = await fetch('/auth/login', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    email: formData.email,
-                    password: formData.password
-                })
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'Login failed');
-
-            localStorage.setItem('bowen_token', data.access_token);
-            setAlertMsg({ text: 'Login successful! Redirecting...', type: 'success' });
-
-            setTimeout(() => {
-                onLogin(data.access_token);
-            }, 1000);
-        } catch (err) {
-            if (err.message.includes('verify your email') || err.message.includes('OTP')) {
-                setShowOTP(true);
-                setAlertMsg({ text: err.message, type: 'error' });
-            } else {
-                setAlertMsg({ text: err.message, type: 'error' });
-            }
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleVerifyOTP = async (code) => {
-        setLoading(true);
-        try {
-            const res = await fetch('/auth/verify-otp', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    email: formData.email,
-                    otp_code: code
-                })
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'Verification failed');
-
-            setShowOTP(false);
-            setView('login');
-            setAlertMsg({ text: 'Account verified successfully! Please log in.', type: 'success' });
-        } catch (err) {
-            alert(err.message);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleForgotPasswordSubmit = async (e) => {
-        e.preventDefault();
-        setLoading(true);
-        setAlertMsg({ text: '', type: '' });
-        try {
-            const res = await fetch('/auth/forgot-password', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: formData.email })
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'Request failed');
-
-            setAlertMsg({ text: data.message, type: 'success' });
-            setView('resetPassword');
-        } catch (err) {
-            setAlertMsg({ text: err.message, type: 'error' });
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleResetPasswordSubmit = async (e) => {
-        e.preventDefault();
-        setLoading(true);
-        setAlertMsg({ text: '', type: '' });
-        try {
-            const res = await fetch('/auth/reset-password', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    email: formData.email,
-                    otp_code: formData.otp_code,
-                    new_password: formData.new_password
-                })
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'Reset failed');
-
-            setAlertMsg({ text: data.message + ' Please log in.', type: 'success' });
-            setView('login');
-        } catch (err) {
-            setAlertMsg({ text: err.message, type: 'error' });
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleSocialLogin = async (providerType) => {
-        setLoading(true);
-        setAlertMsg({ text: '', type: '' });
-
-        // REAL CONFIG - from Firebase Console
-        const firebaseConfig = {
-            apiKey: "AIzaSyCVr89Gbx76jG9V12Hh_wrb6b5b5o5PB-0",
-            authDomain: "bowen-assistant-2ab72.firebaseapp.com",
-            projectId: "bowen-assistant-2ab72",
-            storageBucket: "bowen-assistant-2ab72.firebasestorage.app",
-            messagingSenderId: "129461512801",
-            appId: "1:129461512801:web:625d1f4bbd2b5efa985820"
-        };
-
-        if (!window.firebase.apps.length) {
-            window.firebase.initializeApp(firebaseConfig);
-        }
-
-        try {
-            const provider = new window.firebase.auth.GoogleAuthProvider();
-
-            const result = await window.firebase.auth().signInWithPopup(provider);
-            const idToken = await result.user.getIdToken();
-
-            const res = await fetch('/auth/social-login', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ firebase_id_token: idToken })
-            });
-            const data = await res.json();
-
-            if (!res.ok) throw new Error(data.detail || 'Social Login failed');
-
-            if (data.requires_otp) {
-                setFormData({ ...formData, email: result.user.email });
-                setShowOTP(true);
-                setAlertMsg({ text: data.message, type: 'success' });
-            } else {
-                localStorage.setItem('bowen_token', data.access_token);
-                setAlertMsg({ text: 'Social Login successful! Redirecting...', type: 'success' });
-                setTimeout(() => { onLogin(data.access_token); }, 1000);
-            }
-        } catch (err) {
-            console.error(err);
-            if (err.code !== 'auth/popup-closed-by-user') {
-                setAlertMsg({ text: err.message || 'Firebase Auth failed.', type: 'error' });
-            }
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    return (
-        <div style={{ position: 'relative', width: '100vw', display: 'flex', justifyContent: 'center' }}>
-            <button className="theme-toggle" onClick={toggleTheme} type="button">
-                <i className={`fas ${isDarkMode ? 'fa-sun' : 'fa-moon'}`}></i>
-            </button>
-            {/* The main authentication card */}
-            <div className="glass-card" key={view}>
-                <div className="card-header">
-                    <h2 className="card-title">
-                        {view === 'login' ? 'Welcome Back' :
-                            view === 'register' ? 'Create Account' :
-                                view === 'forgotPassword' ? 'Reset Password' : 'New Password'}
-                    </h2>
-                    <p className="card-subtitle">
-                        {view === 'login'
-                            ? 'Enter your credentials to access Bowen AI'
-                            : view === 'register'
-                                ? 'Join our cutting-edge AI platform today'
-                                : view === 'forgotPassword'
-                                    ? 'Enter your email to receive a reset code'
-                                    : 'Enter the OTP and your new password'}
-                    </p>
-                </div>
-
-                <TopAlert message={alertMsg.text} type={alertMsg.type} />
-
-                {view === 'login' && (
-                    <form onSubmit={handleLoginSubmit}>
-                        <Input icon="fa-envelope" type="email" placeholder="Email Address" name="email" value={formData.email} onChange={handleInput} />
-                        <Input icon="fa-lock" type="password" placeholder="Password" name="password" value={formData.password} onChange={handleInput} />
-
-                        <div style={{ textAlign: 'right', marginBottom: '1.5rem', fontSize: '0.85rem' }}>
-                            <span style={{ color: 'var(--text-muted)', cursor: 'pointer' }} onClick={() => { setView('forgotPassword'); setAlertMsg({ text: '', type: '' }); }}>Forgot password?</span>
-                        </div>
-
-                        <button className="btn btn-primary" type="submit" disabled={loading}>
-                            {loading ? <i className="fas fa-circle-notch fa-spin"></i> : <i className="fas fa-sign-in-alt"></i>}
-                            {loading ? ' Signing In...' : ' Sign In'}
-                        </button>
-                    </form>
-                )}
-
-                {view === 'register' && (
-                    <form onSubmit={handleRegisterSubmit}>
-                        <Input icon="fa-user" type="text" placeholder="Full Name" name="name" value={formData.name} onChange={handleInput} />
-                        <Input icon="fa-envelope" type="email" placeholder="Email Address" name="email" value={formData.email} onChange={handleInput} />
-                        <Input icon="fa-lock" type="password" placeholder="Password" name="password" value={formData.password} onChange={handleInput} />
-
-                        <button className="btn btn-primary" type="submit" disabled={loading}>
-                            {loading ? <i className="fas fa-circle-notch fa-spin"></i> : <i className="fas fa-user-plus"></i>}
-                            {loading ? ' Creating...' : ' Create Account'}
-                        </button>
-                    </form>
-                )}
-
-                {view === 'forgotPassword' && (
-                    <form onSubmit={handleForgotPasswordSubmit}>
-                        <Input icon="fa-envelope" type="email" placeholder="Email Address" name="email" value={formData.email} onChange={handleInput} />
-                        <button className="btn btn-primary" type="submit" disabled={loading}>
-                            {loading ? <i className="fas fa-circle-notch fa-spin"></i> : <i className="fas fa-paper-plane"></i>}
-                            {loading ? ' Sending...' : ' Send Reset Code'}
-                        </button>
-                        <div style={{ textAlign: 'center', marginTop: '1.5rem', fontSize: '0.85rem', cursor: 'pointer', color: 'var(--text-muted)' }} onClick={() => { setView('login'); setAlertMsg({ text: '', type: '' }); }}>
-                            <i className="fas fa-arrow-left"></i> Back to sign in
-                        </div>
-                    </form>
-                )}
-
-                {view === 'resetPassword' && (
-                    <form onSubmit={handleResetPasswordSubmit}>
-                        <Input icon="fa-key" type="text" placeholder="6-digit OTP Code" name="otp_code" value={formData.otp_code || ''} onChange={handleInput} />
-                        <Input icon="fa-lock" type="password" placeholder="New Password" name="new_password" value={formData.new_password || ''} onChange={handleInput} />
-                        <button className="btn btn-primary" type="submit" disabled={loading}>
-                            {loading ? <i className="fas fa-circle-notch fa-spin"></i> : <i className="fas fa-check"></i>}
-                            {loading ? ' Resetting...' : ' Reset Password'}
-                        </button>
-                    </form>
-                )}
-
-                {(view === 'login' || view === 'register') && (
-                    <React.Fragment>
-                        <div className="divider">Or continue with</div>
-                        <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
-                            <button className="btn btn-social" style={{ width: '100%' }} type="button" onClick={() => handleSocialLogin('google')} disabled={loading}>
-                                <i className="fab fa-google" style={{ color: '#ea4335' }}></i> Google
-                            </button>
-                        </div>
-                        <div className="toggle-view">
-                            {view === 'login' ? (
-                                <p>Don't have an account? <span onClick={() => { setView('register'); setAlertMsg({ text: '', type: '' }); }}>Sign up</span></p>
-                            ) : (
-                                <p>Already have an account? <span onClick={() => { setView('login'); setAlertMsg({ text: '', type: '' }); }}>Sign in</span></p>
-                            )}
-                        </div>
-
-                        <div style={{ marginTop: '1.5rem', textAlign: 'center', fontSize: '0.85rem' }}>
-                            <a href="/admin.html" style={{ color: 'var(--primary)', textDecoration: 'none', fontWeight: 500 }}>
-                                <i className="fas fa-shield-halved"></i> Login as Administrator
-                            </a>
-                        </div>
-                    </React.Fragment>
-                )}
-            </div>
-
-            {/* OTP Popup Overlay */}
-            {showOTP && (
-                <OTPPopup
-                    email={formData.email}
-                    onVerify={handleVerifyOTP}
-                    onResend={async () => {
-                        try {
-                            const res = await fetch('/auth/resend-otp', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ email: formData.email })
-                            });
-                            const data = await res.json();
-                            if (!res.ok) throw new Error(data.detail || 'Resend failed');
-                            alert(data.message);
-                        } catch (err) {
-                            alert(err.message);
-                        }
-                    }}
-                    onCancel={() => setShowOTP(false)}
-                />
-            )}
-        </div>
-    );
-}
-
-function ChatApp({ token, onLogout, toggleTheme, isDarkMode }) {
-    const [user, setUser] = useState(null);
-    const [messages, setMessages] = useState([{ role: 'ai', content: 'Hello! I am Bowen AI. How can I assist you with the knowledge base today?' }]);
-    const [input, setInput] = useState('');
-    const [loading, setLoading] = useState(false);
-    const messagesEndRef = useRef(null);
-
-    useEffect(() => {
-        fetch('/auth/me', {
-            headers: { 'Authorization': `Bearer ${token}` }
-        })
-            .then(res => {
-                if (!res.ok) throw new Error('Failed to fetch user');
-                return res.json();
-            })
-            .then(data => setUser(data))
-            .catch(err => {
-                console.error(err);
-                onLogout();
-            });
-    }, [token, onLogout]);
-
-    useEffect(() => {
-        if (messagesEndRef.current) {
-            messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
-        }
-    }, [messages]);
-
-    const handleSend = async (e) => {
-        e.preventDefault();
-        if (!input.trim() || loading) return;
-
-        const newMsg = { role: 'user', content: input };
-        setMessages(prev => [...prev, newMsg]);
-        setInput('');
-        setLoading(true);
-
-        try {
-            const res = await fetch('/user/ask', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify({ question: newMsg.content })
-            });
-
-            if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                throw new Error(data.detail || 'Failed to get answer');
-            }
-
-            // Append empty message first
-            setMessages(prev => [...prev, { role: 'ai', content: '', sources: [] }]);
-            
-            const reader = res.body.getReader();
-            const decoder = new TextDecoder();
-            let fullAnswer = "";
-            let sourcesObj = [];
-
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                
-                const chunk = decoder.decode(value, { stream: true });
-                const lines = chunk.split('\n');
-                
-                for (let line of lines) {
-                    if (!line.trim()) continue;
-                    try {
-                        const data = JSON.parse(line);
-                        if (data.type === 'token') {
-                            fullAnswer += data.content || '';
-                            setMessages(prev => {
-                                const newMessages = [...prev];
-                                newMessages[newMessages.length - 1] = { 
-                                    ...newMessages[newMessages.length - 1], 
-                                    content: fullAnswer,
-                                    sources: sourcesObj
-                                };
-                                return newMessages;
-                            });
-                        } else if (data.type === 'sources') {
-                             sourcesObj = data.data.map(src => ({ filename: src }));
-                             setMessages(prev => {
-                                const newMessages = [...prev];
-                                newMessages[newMessages.length - 1] = { 
-                                    ...newMessages[newMessages.length - 1], 
-                                    content: fullAnswer,
-                                    sources: sourcesObj 
-                                };
-                                return newMessages;
-                            });
-                        }
-                    } catch (e) {
-                         // Some lines might be incomplete chunks, safely ignore
-                    }
-                }
-            }
-        } catch (err) {
-            setMessages(prev => [...prev, { role: 'ai', content: `Error: ${err.message}` }]);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    return (
-        <div className="chat-layout">
-            <div className="chat-sidebar glass-card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-                    <h2 className="card-title" style={{ fontSize: '1.2rem', marginBottom: 0 }}>Bowen AI</h2>
-                    <button className="theme-toggle" onClick={toggleTheme} type="button" style={{ position: 'static', width: '35px', height: '35px' }}>
-                        <i className={`fas ${isDarkMode ? 'fa-sun' : 'fa-moon'}`}></i>
-                    </button>
-                </div>
-
-                {user ? (
-                    <div className="user-profile">
-                        <div className="avatar"><i className="fas fa-user"></i></div>
-                        <div style={{ overflow: 'hidden' }}>
-                            <div style={{ fontWeight: 600, whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>{user.full_name || 'User'}</div>
-                            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>{user.email}</div>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="user-profile" style={{ justifyContent: 'center' }}><i className="fas fa-circle-notch fa-spin"></i></div>
-                )}
-
-                <div style={{ marginTop: 'auto' }}>
-                    <button className="btn btn-social" style={{ width: '100%', justifyContent: 'flex-start', color: '#fca5a5', borderColor: '#fca5a5' }} onClick={onLogout}>
-                        <i className="fas fa-sign-out-alt"></i> Sign Out
-                    </button>
-                </div>
-            </div>
-
-            <div className="chat-main glass-card">
-                <div className="messages-area">
-                    {messages.map((msg, idx) => (
-                        <div key={idx} className={`message-wrapper ${msg.role}`}>
-                            <div className="message-avatar">
-                                <i className={`fas ${msg.role === 'ai' ? 'fa-robot' : 'fa-user'}`}></i>
-                            </div>
-                            <div className="message-bubble">
-                                <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
-                                {msg.sources && msg.sources.length > 0 && (
-                                    <div className="sources-area">
-                                        <div style={{ fontSize: '0.75rem', marginTop: '0.5rem', opacity: 0.8 }}><i className="fas fa-book-open"></i> Sources:</div>
-                                        {msg.sources.map((src, i) => (
-                                            <span key={i} className="source-chip">{src.filename}</span>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    ))}
-                    {loading && (
-                        <div className="message-wrapper ai">
-                            <div className="message-avatar"><i className="fas fa-robot"></i></div>
-                            <div className="message-bubble"><i className="fas fa-ellipsis-h fa-fade"></i></div>
-                        </div>
-                    )}
-                    <div ref={messagesEndRef} />
-                </div>
-
-                <form className="chat-input-area" onSubmit={handleSend}>
-                    <input
-                        className="input-field"
-                        placeholder="Ask Bowen AI anything..."
-                        value={input}
-                        onChange={e => setInput(e.target.value)}
-                        disabled={loading}
-                        style={{ flex: 1 }}
-                    />
-                    <button className="btn btn-primary" style={{ width: '60px', borderRadius: '12px', flexShrink: 0 }} type="submit" disabled={loading || !input.trim()}>
-                        <i className="fas fa-paper-plane"></i>
-                    </button>
-                </form>
-            </div>
-        </div>
-    );
-}
-
-function Main() {
-    const [token, setToken] = useState(localStorage.getItem('bowen_token'));
-    const [isDarkMode, setIsDarkMode] = useState(true);
-
-    const toggleTheme = () => {
-        setIsDarkMode(!isDarkMode);
-        document.body.classList.toggle('light-mode');
-    };
-
-    const handleLogin = (newToken) => {
-        localStorage.setItem('bowen_token', newToken);
-        setToken(newToken);
-    };
-
-    const handleLogout = () => {
-        localStorage.removeItem('bowen_token');
-        setToken(null);
-    };
-
-    if (token) {
-        return <ChatApp token={token} onLogout={handleLogout} toggleTheme={toggleTheme} isDarkMode={isDarkMode} />;
+    if (used.length) {
+      section.append(el("h3", { text: "Sources" }), ...used.map((s) => sourceItem(s, turnId)));
+    } else {
+      section.append(el("p", { class: "none", text: "This answer doesn't cite a passage. Check it against the documents before relying on it." }));
     }
-    return <AuthApp onLogin={handleLogin} toggleTheme={toggleTheme} isDarkMode={isDarkMode} />;
-}
+    if (rest.length) {
+      const more = el("details", {}, el("summary", { text: `Also searched (${rest.length})` }), ...rest.map((s) => sourceItem(s, turnId)));
+      section.append(more);
+    }
+    slot.append(section);
+  }
 
-class ErrorBoundary extends React.Component {
-    constructor(props) {
-        super(props);
-        this.state = { hasError: false, error: null };
-    }
-    static getDerivedStateFromError(error) {
-        return { hasError: true, error: error };
-    }
-    componentDidCatch(error, errorInfo) {
-        console.error("React Error Boundary caught an error", error, errorInfo);
-    }
-    render() {
-        if (this.state.hasError) {
-            return (
-                <div style={{ padding: '2rem', color: '#ff5555', background: '#222', zIndex: 9999, position: 'relative' }}>
-                    <h2>React Crashed 💥</h2>
-                    <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace' }}>
-                        {this.state.error && this.state.error.toString()}
-                    </pre>
-                    <p>Check the console for more details.</p>
-                </div>
-            );
+  function addTurn(question) {
+    state.turns += 1;
+    const id = state.turns;
+    const body = el("div", { class: "a" }, el("span", { class: "pending", text: "Searching the documents…" }));
+    const slot = el("div");
+    const wrap = el("article", { class: "turn" }, el("p", { class: "q", text: question }), body, slot);
+    $("col").append(wrap);
+    return { id, body, slot, wrap };
+  }
+
+  function scrollDown(force = false) {
+    const thread = $("thread");
+    const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 160;
+    if (force || nearBottom) thread.scrollTop = thread.scrollHeight;
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    $("send").disabled = busy;
+    $("question").disabled = busy;
+    if (!busy) $("question").focus();
+  }
+
+  async function ask(question) {
+    if (state.busy || !question.trim()) return;
+    setBusy(true);
+    const empty = $("empty");
+    if (empty) empty.remove();
+    const turn = addTurn(question);
+    scrollDown(true);
+
+    let text = "";
+    let sources = [];
+    let failed = false;
+    let frame = 0;
+    const paint = () => { frame = 0; renderMarkdown(turn.body, text); scrollDown(); };
+
+    const handle = (event) => {
+      if (event.type === "sources") sources = event.data;
+      else if (event.type === "token") {
+        text += event.content;
+        if (!frame) frame = requestAnimationFrame(paint);
+      } else if (event.type === "error") {
+        failed = true;
+        turn.wrap.append(el("p", { class: "err", role: "alert", text: event.message }));
+      }
+    };
+
+    try {
+      const res = await api("/api/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, history: state.history.slice(-6) }),
+      });
+      if (!res.ok) throw new Error(await errorText(res));
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let newline;
+        while ((newline = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (line) handle(JSON.parse(line));
         }
-        return this.props.children;
+      }
+    } catch (err) {
+      failed = true;
+      const message = state.token === null && /expired/i.test(err.message) ? `${err.message} Your uploads were removed.` : err.message;
+      turn.wrap.append(el("p", { class: "err", role: "alert", text: message }));
+    } finally {
+      if (frame) cancelAnimationFrame(frame);
+      if (text) {
+        renderMarkdown(turn.body, text);
+        const cited = linkCitations(turn.body, sources, turn.id);
+        renderSources(turn.slot, sources, cited, turn.id);
+      } else {
+        turn.body.replaceChildren();
+      }
+      if (text && !failed) {
+        state.history.push({ role: "user", content: question.slice(0, 1900) });
+        state.history.push({ role: "assistant", content: text.slice(0, 1900) });
+        setStatus("Answer ready.");
+      }
+      scrollDown(true);
+      setBusy(false);
     }
-}
+  }
 
-const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(
-    <ErrorBoundary>
-        <Main />
-    </ErrorBoundary>
-);
+  /* ---------- wiring ---------- */
+
+  function autosize() {
+    const box = $("question");
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, 160)}px`;
+  }
+
+  function wire() {
+    $("composer").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const box = $("question");
+      const question = box.value.trim();
+      if (!question) return;
+      box.value = "";
+      autosize();
+      ask(question);
+    });
+    $("question").addEventListener("input", autosize);
+    $("question").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        $("composer").requestSubmit();
+      }
+    });
+
+    $("col").addEventListener("click", (event) => {
+      const cite = event.target.closest(".cite");
+      if (!cite) return;
+      const target = $(cite.dataset.target);
+      if (!target) return;
+      target.open = true;
+      target.scrollIntoView({ block: "nearest" });
+      target.querySelector("summary").focus();
+    });
+
+    const input = $("file");
+    $("pick").addEventListener("click", () => input.click());
+    input.addEventListener("change", () => {
+      if (input.files[0]) upload(input.files[0]);
+      input.value = "";
+    });
+    const drop = $("drop");
+    for (const name of ["dragenter", "dragover"]) {
+      drop.addEventListener(name, (event) => { event.preventDefault(); drop.classList.add("over"); });
+    }
+    for (const name of ["dragleave", "drop"]) {
+      drop.addEventListener(name, (event) => { event.preventDefault(); drop.classList.remove("over"); });
+    }
+    drop.addEventListener("drop", (event) => {
+      const file = event.dataTransfer && event.dataTransfer.files[0];
+      if (file) upload(file);
+    });
+
+    $("wipe").addEventListener("click", wipe);
+    $("lib-toggle").addEventListener("click", () => {
+      const open = $("shell").classList.toggle("lib-open");
+      $("lib-toggle").setAttribute("aria-expanded", String(open));
+    });
+  }
+
+  async function start() {
+    loadSession();
+    try {
+      const res = await fetch("/api/config");
+      if (!res.ok) throw new Error();
+      state.config = await res.json();
+    } catch {
+      setStatus("The service is not reachable. Reload the page to try again.", true);
+      return;
+    }
+    const { app_name: name, limits } = state.config;
+    document.title = name;
+    document.querySelectorAll("[data-app]").forEach((node) => { node.textContent = name; });
+    $("disclaimer").textContent = state.config.disclaimer || "";
+    $("demo-note").textContent = state.config.demo_note || "";
+    $("demo-note").hidden = !state.config.demo_note;
+    $("ttl").textContent = limits.session_ttl_hours;
+    $("file-hint").textContent = `PDF, Word, text or Markdown, up to ${Math.round(limits.max_upload_bytes / 1e6)} MB. Up to ${limits.max_docs} documents. Scanned PDFs aren't supported.`;
+    $("question").maxLength = limits.max_question_chars;
+
+    const examples = $("examples");
+    for (const question of state.config.example_questions) {
+      const button = el("button", { type: "button", text: question });
+      button.addEventListener("click", () => ask(question));
+      examples.append(el("li", {}, button));
+    }
+    wire();
+    await refreshDocuments();
+  }
+
+  start();
+})();
