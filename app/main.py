@@ -13,26 +13,10 @@ from app.core.rate_limit import limiter
 
 from app.middleware.security_headers import SecurityHeadersMiddleware
 
-from contextlib import asynccontextmanager
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from app.services.scraper_services import run_scraper_sync
-
-scheduler = AsyncIOScheduler()
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Start the scheduler when app starts
-    scheduler.add_job(run_scraper_sync, 'cron', hour=0, minute=30) # Run at 12:30 AM daily
-    scheduler.start()
-    yield
-    # Shutdown when app stops
-    scheduler.shutdown()
-
 app = FastAPI(
     title="Bowen AI API",
-    description="RAG_based AI system for bowen University users",
+    description="Independent student project: a RAG assistant. Not an official Bowen University service.",
     version="1.0.0",
-    lifespan=lifespan
 )
 
 # Wire up the rate limiter
@@ -78,4 +62,4 @@ async def health_check():
     }
 
 # Mount the frontend directory natively (do this AFTER API routes!)
-app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")
+app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")

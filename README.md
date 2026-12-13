@@ -9,7 +9,8 @@ pinned: false
 ---
 
 # Bowen AI
-# Bowen AI
+
+> **Independent student project.** Not affiliated with, endorsed by, or operated by Bowen University. It contains no university documents; any institutional content must be supplied by an authorised administrator.
 
 An AI-powered academic assistant designed to help students access university information, understand course materials, search institutional knowledge, and receive personalized educational support through Retrieval-Augmented Generation (RAG).
 
@@ -82,7 +83,6 @@ Core Components:
 * Firestore
 * Qdrant
 * Gemini
-* APScheduler
 * JWT Authentication
 
 ---
@@ -94,7 +94,6 @@ Core Components:
 * Python
 * FastAPI
 * Pydantic
-* APScheduler
 
 ### AI & Search
 

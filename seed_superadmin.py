@@ -27,15 +27,11 @@ async def seed_superadmin(email, password, name):
     }
 
     if existing:
-        print(f"User {email} already exists. Upgrading their account to Superadmin God-Mode...")
+        print(f"User {email} already exists. Upgrading the account to superadmin...")
         update_user(email, user_data)
     else:
         await create_user(user_data)
-    
-    # create_user is synchronous in the file, we can just call it
-    # wait, create_user is an async def in auth.py? Let's check. 
-    # Ah, in firestore_services.py `create_user` is async.
-    await create_user(user_data)
+
     print(f"Superadmin {email} seeded successfully!")
 
 if __name__ == "__main__":

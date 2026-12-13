@@ -71,7 +71,6 @@ Core Components:
 * Firestore
 * Qdrant
 * Gemini
-* APScheduler
 * JWT Authentication
 
 ---
@@ -83,7 +82,6 @@ Core Components:
 * Python
 * FastAPI
 * Pydantic
-* APScheduler
 
 ### AI & Search
 
