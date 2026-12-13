@@ -1,11 +1,13 @@
 .venv/
+venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 .env
-uploads/
-app/credentials/*.json
-scripts/
-models/
-*.sqlite3
-*.txt
-!requirement.txt
+.env.*
+!.env.example
+*.egg-info/
+.DS_Store
+# evaluation output is local; commit a result deliberately with `git add -f` if you want to publish it
+eval/results/*
+!eval/results/.gitkeep

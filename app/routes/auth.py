@@ -1,441 +1,218 @@
-from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, HTTPException, Depends
+import logging
 
-from app.schemas.auth import (
-    UserRegister,
-    VerifyOTPRequest,
-    ResendOTPRequest,
-    UserLogin,
-    TokenResponse,
-    ForgotPasswordRequest,
-    ResetPasswordRequest,
-    SocialLoginRequest,
-    UserUpdate
-)
-from app.core.security import hash_password, verify_password, create_access_token
-from app.services.firestore_services import (
-    create_user,
-    get_user_by_email,
-    save_user_otp,
-    verify_user,
-    update_user,
-    delete_user
-)
-from app.services.otp_service import generate_otp, get_otp_expiry, is_otp_expired
-from app.services.email_services import send_otp_email, send_welcome_email
-from app.core.config import settings
-from app.core.dependencies import get_current_user
-from firebase_admin import auth
-from fastapi import Request
-from app.core.rate_limit import limiter
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
-router = APIRouter(prefix="/auth", tags=["Auth"])
+from app.config import settings
+from app.deps import COOKIE, client_ip, csrf_guard, optional_user, require_user
+from app.limiter import limiter
+from app.services import accounts, audit
+from app.services.accounts import AccountError
+from app.services.mailer import MailError, send_code
+
+log = logging.getLogger("bowenai.auth")
+router = APIRouter(prefix="/api/auth", dependencies=[Depends(csrf_guard)])
+
+LEVELS = {"100", "200", "300", "400", "500", "Postgraduate", "Staff"}
+
+
+class Name(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    level: str | None = None
+    department: str | None = Field(default=None, max_length=80)
+
+    @field_validator("name", "department")
+    @classmethod
+    def _strip(cls, v):
+        return " ".join(v.split()) if v else v
+
+    @field_validator("level")
+    @classmethod
+    def _level(cls, v):
+        if v in (None, ""):
+            return None
+        if v not in LEVELS:
+            raise ValueError("unknown level")
+        return v
+
+
+class RegisterIn(Name):
+    email: EmailStr
+    password: str = Field(max_length=200)
+
+
+class EmailIn(BaseModel):
+    email: EmailStr
+
+
+class CodeIn(EmailIn):
+    code: str = Field(pattern=r"^\s*\d{6}\s*$")
+
+
+class LoginIn(EmailIn):
+    password: str = Field(max_length=200)
+
+
+class ResetIn(CodeIn):
+    password: str = Field(max_length=200)
+
+
+class DeleteIn(BaseModel):
+    password: str = Field(max_length=200)
+
+
+def _set_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        COOKIE, token, max_age=settings.SESSION_DAYS * 86400, httponly=True, samesite="lax",
+        secure=settings.cookie_secure, path="/",
+    )
+
+
+def _clear_cookie(response: Response) -> None:
+    response.delete_cookie(COOKIE, path="/", secure=settings.cookie_secure, httponly=True, samesite="lax")
+
+
+async def _send(user, purpose: str) -> None:
+    try:
+        code = await accounts.issue_code(user["id"], purpose)
+    except AccountError as exc:
+        if exc.status == 429:
+            return  # a code is already on its way; say nothing different to the caller
+        raise
+    try:
+        await send_code(user["email"], user["name"], code, purpose)
+    except MailError:
+        raise HTTPException(503, "We could not send the email. Try again in a few minutes.")
+
+
+def _fail(exc: AccountError):
+    raise HTTPException(exc.status, exc.message)
 
 
 @router.post("/register")
-@limiter.limit("5/minute")
-async def register(request: Request, user_data: UserRegister):
-    existing_user = await get_user_by_email(user_data.email)
-
-    if existing_user:
-        # Check if user is stale (unverified and > 5 mins old)
-        if not existing_user.get("is_verified"):
-            created_at = existing_user.get("created_at")
-            if created_at:
-                # Ensure created_at is aware
-                if hasattr(created_at, "replace") and created_at.tzinfo is None:
-                    created_at = created_at.replace(tzinfo=timezone.utc)
-                elif isinstance(created_at, str):
-                    try:
-                        created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
-                        if created_at.tzinfo is None:
-                            created_at = created_at.replace(tzinfo=timezone.utc)
-                    except:
-                        pass
-                
-                if isinstance(created_at, datetime) and datetime.now(timezone.utc) > created_at + timedelta(minutes=5):
-                    # Delete stale user
-                    delete_user(user_data.email)
-                    existing_user = None
-        
-        if existing_user:
-            # Silent success to prevent enumeration
-            return {
-                "message": "Registration received. If you are a new user, please verify the OTP sent to your email."
-            }
-
-    role = "user"
-    if user_data.role == "admin":
-        if user_data.admin_secret != settings.ADMIN_REGISTRATION_SECRET:
-            raise HTTPException(status_code=403, detail="Invalid admin registration secret")
-        role = "admin"
-
-    otp_code = generate_otp()
-    otp_expires_at = get_otp_expiry()
-
-    user = {
-        "email": user_data.email,
-        "full_name": user_data.full_name,
-        "password": hash_password(user_data.password),
-        "role": role,
-        "is_verified": False,
-        "is_approved": True if role == "user" else False,
-        "otp_code": otp_code,
-        "otp_expires_at": otp_expires_at,
-        "created_at": datetime.now(timezone.utc)
-    }
-
-    await create_user(user)
-
+@limiter.limit(settings.AUTH_RATE_LIMIT)
+async def register(request: Request, body: RegisterIn):
+    email = body.email.lower()
     try:
-        await send_otp_email(user_data.email, otp_code)
-    except Exception as e:
-        print(f"SMTP Email Error: {e}. Falling back to default OTP 123456 for testing.")
-        otp_code = "123456"
-        user["otp_code"] = otp_code
-        update_user(user_data.email, {"otp_code": otp_code})
-
-    return {
-        "message": f"{role.capitalize()} registered successfully. Please verify OTP sent to email."
-    }
-
-
-@router.post("/verify-otp")
-@limiter.limit("5/minute")
-async def verify_otp(request: Request, data: VerifyOTPRequest):
-    user = await get_user_by_email(data.email, scrub=False)
-
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid email or verification code")
-
-    if user.get("is_verified"):
-        return {"message": "User already verified"}
-
-    saved_otp = user.get("otp_code")
-    otp_expires_at = user.get("otp_expires_at")
-
-    if not saved_otp:
-        raise HTTPException(status_code=400, detail="No OTP found. Please request a new one.")
-
-    if is_otp_expired(otp_expires_at):
-        raise HTTPException(status_code=400, detail="OTP expired. Please request a new one.")
-
-    if data.otp_code != saved_otp:
-        raise HTTPException(status_code=400, detail="Invalid OTP code")
-
-    verify_user(data.email)
-    
-    # Send welcome email in background
-    try:
-        await send_welcome_email(data.email, user.get("full_name", "User"), user.get("role", "user"))
-    except:
-        pass # Don't block verification if email fails
-
-    access_token = create_access_token(
-        data={
-            "sub": user["email"],
-            "role": user.get("role", "user")
-        }
-    )
-
-    return {
-        "message": "Email verified successfully",
-        "access_token": access_token
-    }
+        accounts.validate_password(body.password, email, body.name)
+    except AccountError as exc:
+        _fail(exc)
+    existing = await accounts.get_by_email(email)
+    if existing is None:
+        user = await accounts.create_user(
+            email=email, name=body.name, password=body.password, level=body.level, department=body.department
+        )
+        await _send(user, "verify")
+    elif not existing["email_verified"]:
+        await accounts.refresh_unverified(
+            existing["id"], name=body.name, password=body.password, level=body.level, department=body.department
+        )
+        await _send(existing, "verify")
+    # A verified account gets the same answer, so the form cannot be used to discover who has one.
+    return {"status": "check_email", "email": email}
 
 
-@router.post("/resend-otp")
-@limiter.limit("5/minute")
-async def resend_otp(request: Request, data: ResendOTPRequest):
-    user = await get_user_by_email(data.email)
-
-    if not user:
-        # Generic response to prevent enumeration
-        return {"message": "If this email is registered, a new OTP has been sent."}
-
-    if user.get("is_verified"):
-        return {"message": "User is already verified"}
-
-    otp_code = generate_otp()
-    otp_expires_at = get_otp_expiry()
-
-    try:
-        await send_otp_email(data.email, otp_code)
-        save_user_otp(data.email, otp_code, otp_expires_at)
-    except Exception as e:
-        print(f"SMTP Email Error: {e}. Falling back to default OTP 123456 for testing.")
-        otp_code = "123456"
-        save_user_otp(data.email, otp_code, otp_expires_at)
-
-    return {"message": "OTP resent successfully"}
+@router.post("/verify")
+@limiter.limit(settings.AUTH_RATE_LIMIT)
+async def verify(request: Request, response: Response, body: CodeIn):
+    user = await accounts.get_by_email(body.email)
+    if user is None or not await accounts.check_code(user["id"], "verify", body.code):
+        raise HTTPException(400, "That code is wrong or has expired.")
+    await accounts.mark_verified(user["id"])
+    await accounts.promote_if_listed(user)
+    token = await accounts.create_session(user["id"], request.headers.get("user-agent"))
+    _set_cookie(response, token)
+    fresh = await accounts.get_by_email(body.email)
+    return {"user": accounts.public_user(fresh)}
 
 
-@router.post("/login", response_model=TokenResponse)
-@limiter.limit("10/minute")
-async def login(request: Request, user_data: UserLogin):
-    user = await get_user_by_email(user_data.email, scrub=False)
-
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-
-    if not verify_password(user_data.password, user["password"]):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-
-    if not user.get("is_verified", False):
-        # Check if stale
-        created_at = user.get("created_at")
-        if created_at:
-            if hasattr(created_at, "replace") and created_at.tzinfo is None:
-                created_at = created_at.replace(tzinfo=timezone.utc)
-            elif isinstance(created_at, str):
-                try:
-                    created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
-                    if created_at.tzinfo is None:
-                        created_at = created_at.replace(tzinfo=timezone.utc)
-                except:
-                    pass
-            
-            if isinstance(created_at, datetime) and datetime.now(timezone.utc) > created_at + timedelta(minutes=5):
-                delete_user(user_data.email)
-                raise HTTPException(status_code=401, detail="Account expired (unverified for too long). Please register again.")
-        raise HTTPException(status_code=403, detail="Please verify your email before login")
-
-    if user.get("role") == "admin":
-        if not user.get("is_approved", False):
-            raise HTTPException(status_code=403, detail="Access Denied: Your account is pending Superadmin approval.")
-
-    access_token = create_access_token(
-        data={
-            "sub": user["email"],
-            "role": user.get("role", "user")
-        }
-    )
-
-    return TokenResponse(
-        access_token=access_token,
-        token_type="bearer",
-        message=f"Welcome back, {user.get('full_name', 'User')}!"
-    )
-
-@router.post("/social-login")
-async def social_login(request: SocialLoginRequest):
-    try:
-        decoded_token = auth.verify_id_token(request.firebase_id_token)
-    except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Invalid social token: {str(e)}")
-
-    email = decoded_token.get("email")
-    name = decoded_token.get("name") or "User"
-    
-    if not email:
-        raise HTTPException(status_code=400, detail="Social account must have an email associated")
-
-    user = await get_user_by_email(email)
-
-    if not user:
-        otp_code = generate_otp()
-        otp_expires_at = get_otp_expiry()
-        
-        user_data = {
-            "email": email,
-            "full_name": name,
-            "password": hash_password(request.firebase_id_token), # dummy password
-            "role": "user",
-            "is_verified": False,
-            "is_approved": True,
-            "otp_code": otp_code,
-            "otp_expires_at": otp_expires_at,
-            "is_social": True,
-            "created_at": datetime.now(timezone.utc)
-        }
-        await create_user(user_data)
-        
-        try:
-            await send_otp_email(email, otp_code)
-        except Exception as e:
-            print(f"Brevo Email Error: {e}. Falling back to default OTP 123456 for testing.")
-            otp_code = "123456"
-            user_data["otp_code"] = otp_code
-            update_user(email, {"otp_code": otp_code})
-            
-        return {
-            "message": "Social login successful. Please verify OTP sent to your email.",
-            "requires_otp": True
-        }
-
-    if not user.get("is_verified", False):
-        otp_code = generate_otp()
-        otp_expires_at = get_otp_expiry()
-        
-        save_user_otp(email, otp_code, otp_expires_at)
-        
-        try:
-            await send_otp_email(email, otp_code)
-        except Exception as e:
-            print(f"Brevo Email Error: {e}. Falling back to default OTP 123456 for testing.")
-            otp_code = "123456"
-            save_user_otp(email, otp_code, otp_expires_at)
-            
-        return {
-            "message": "Account exists but is unverified. A new OTP has been sent to your email.",
-            "requires_otp": True
-        }
-
-    if user.get("role") == "admin":
-        if not user.get("is_approved", False):
-            raise HTTPException(status_code=403, detail="Access Denied: Your account is pending Superadmin approval.")
-
-    access_token = create_access_token(
-        data={
-            "sub": user["email"],
-            "role": user.get("role", "user")
-        }
-    )
-
-    return TokenResponse(
-        access_token=access_token,
-        token_type="bearer"
-    )
-
-@router.post("/forgot-password")
-@limiter.limit("5/minute")
-async def forgot_password(request: Request, data: ForgotPasswordRequest):
-    user = await get_user_by_email(data.email)
-    if not user:
-        # Generic response to prevent enumeration
-        return {"message": "If this email is registered, a reset code has been sent."}
-
-    otp_code = generate_otp()
-    otp_expires_at = get_otp_expiry()
-
-    save_user_otp(data.email, otp_code, otp_expires_at)
-
-    try:
-        await send_otp_email(data.email, otp_code)
-    except Exception as e:
-        print(f"SMTP Email Error: {e}. Falling back to default OTP 123456 for testing.")
-        otp_code = "123456"
-        save_user_otp(data.email, otp_code, otp_expires_at)
-
-    return {"message": "Password reset OTP sent to email"}
+@router.post("/resend")
+@limiter.limit(settings.AUTH_RATE_LIMIT)
+async def resend(request: Request, body: EmailIn):
+    user = await accounts.get_by_email(body.email)
+    if user is not None and not user["email_verified"]:
+        await _send(user, "verify")
+    return {"status": "check_email"}
 
 
-@router.post("/reset-password")
-async def reset_password(data: ResetPasswordRequest):
-    user = await get_user_by_email(data.email, scrub=False)
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid email or verification code")
+@router.post("/login")
+@limiter.limit(settings.AUTH_RATE_LIMIT)
+async def login(request: Request, response: Response, body: LoginIn):
+    user = await accounts.get_by_email(body.email)
+    generic = HTTPException(401, "Email or password is incorrect.")
+    if user is not None and accounts.is_locked(user):
+        raise HTTPException(429, f"Too many failed attempts. Try again in {settings.LOCKOUT_MINUTES} minutes.")
+    ok = accounts.verify_password(user["password_hash"] if user else None, body.password)
+    if user is None or not ok:
+        if user is not None:
+            await accounts.record_failure(user["id"])
+        raise generic
+    if user["disabled"]:
+        raise HTTPException(403, "This account has been disabled. Contact the administrator.")
+    if not user["email_verified"]:
+        await _send(user, "verify")
+        raise HTTPException(403, "Confirm your email first. We sent a new code.")
+    await accounts.record_success(user["id"])
+    await accounts.promote_if_listed(user)
+    token = await accounts.create_session(user["id"], request.headers.get("user-agent"))
+    _set_cookie(response, token)
+    return {"user": accounts.public_user(await accounts.get_by_email(body.email))}
 
-    saved_otp = user.get("otp_code")
-    otp_expires_at = user.get("otp_expires_at")
 
-    if not saved_otp:
-        raise HTTPException(status_code=400, detail="No OTP found. Please request a new one.")
-
-    if is_otp_expired(otp_expires_at):
-        raise HTTPException(status_code=400, detail="OTP expired. Please request a new one.")
-
-    if data.otp_code != saved_otp:
-        raise HTTPException(status_code=400, detail="Invalid OTP code")
-
-    new_hashed_password = hash_password(data.new_password)
-    update_user(data.email, {
-        "password": new_hashed_password,
-        "otp_code": None,
-        "otp_expires_at": None
-    })
-
-    return {"message": "Password updated successfully"}
+@router.post("/logout")
+async def logout(request: Request, response: Response):
+    await accounts.end_session(request.cookies.get(COOKIE))
+    _clear_cookie(response)
+    return {"status": "signed_out"}
 
 
 @router.get("/me")
-async def get_me(current_user: dict = Depends(get_current_user)):
-    email = current_user.get("email")
-    if not email:
-        raise HTTPException(status_code=401, detail="Invalid token payload")
-        
-    user = await get_user_by_email(email)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+async def me(user=Depends(optional_user)):
+    return {"user": accounts.public_user(user) if user else None}
 
-    return {
-        "email": user.get("email"),
-        "full_name": user.get("full_name"),
-        "role": user.get("role"),
-        "is_verified": user.get("is_verified", False)
-    }
 
-@router.put("/me")
-async def update_me(data: UserUpdate, current_user: dict = Depends(get_current_user)):
-    email = current_user.get("email")
-    if not email:
-        raise HTTPException(status_code=401, detail="Invalid token payload")
+@router.post("/forgot")
+@limiter.limit(settings.AUTH_RATE_LIMIT)
+async def forgot(request: Request, body: EmailIn):
+    user = await accounts.get_by_email(body.email)
+    if user is not None and user["email_verified"] and not user["disabled"]:
+        await _send(user, "reset")
+    return {"status": "check_email"}
 
-    updates = {}
-    if data.full_name:
-        updates["full_name"] = data.full_name
 
-    if not updates:
-        return {"message": "No updates provided"}
-
-    update_user(email, updates)
-    return {"message": "Profile updated successfully"}
-
-@router.post("/request-doc-otp")
-@limiter.limit("5/minute")
-async def request_doc_otp(request: Request, current_user: dict = Depends(get_current_user)):
-    email = current_user.get("email")
-    role = current_user.get("role")
-    
-    if role not in ["admin", "superadmin"]:
-        raise HTTPException(status_code=403, detail="Only admins can request document access")
-        
-    otp_code = generate_otp()
-    otp_expires_at = get_otp_expiry()
-    save_user_otp(email, otp_code, otp_expires_at)
-    
+@router.post("/reset")
+@limiter.limit(settings.AUTH_RATE_LIMIT)
+async def reset(request: Request, body: ResetIn):
+    user = await accounts.get_by_email(body.email)
+    bad = HTTPException(400, "That code is wrong or has expired.")
+    if user is None:
+        raise bad
     try:
-        await send_otp_email(email, otp_code)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to send Document OTP: {str(e)}")
-        
-    return {"message": "Document access OTP sent to your email."}
+        accounts.validate_password(body.password, user["email"], user["name"])
+    except AccountError as exc:
+        _fail(exc)
+    if not await accounts.check_code(user["id"], "reset", body.code):
+        raise bad
+    await accounts.set_password(user["id"], body.password)
+    return {"status": "password_changed"}
 
-@router.post("/verify-doc-otp")
-async def verify_doc_otp(data: VerifyOTPRequest, current_user: dict = Depends(get_current_user)):
-    email = current_user.get("email")
-    if email != data.email:
-        raise HTTPException(status_code=403, detail="Email mismatch")
-        
-    user = await get_user_by_email(email, scrub=False)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-        
-    saved_otp = user.get("otp_code")
-    otp_expires_at = user.get("otp_expires_at")
-    
-    if not saved_otp or is_otp_expired(otp_expires_at):
-        raise HTTPException(status_code=400, detail="OTP expired or not requested")
-        
-    if data.otp_code != saved_otp:
-        raise HTTPException(status_code=400, detail="Invalid OTP code")
-        
-    # Clear OTP
-    update_user(email, {
-        "otp_code": None,
-        "otp_expires_at": None
-    })
-    
-    # Generate new token with doc_access claim
-    access_token = create_access_token(
-        data={
-            "sub": email,
-            "role": user.get("role", "admin"),
-            "doc_access": True # Extra claim for Document Access
-        }
-    )
-    
-    return {
-        "message": "Document access granted",
-        "access_token": access_token
-    }
+
+@router.patch("/profile")
+async def update_profile(body: Name, user=Depends(require_user)):
+    row = await accounts.update_profile(user["id"], name=body.name, level=body.level, department=body.department)
+    return {"user": accounts.public_user(row)}
+
+
+@router.delete("/account")
+@limiter.limit(settings.AUTH_RATE_LIMIT)
+async def delete_account(request: Request, response: Response, body: DeleteIn, user=Depends(require_user)):
+    if not accounts.verify_password(user["password_hash"], body.password):
+        raise HTTPException(403, "Password is incorrect.")
+    if user["role"] == "admin":
+        remaining = await accounts.count_other_admins(user["id"])
+        if remaining == 0:
+            raise HTTPException(409, "You are the only administrator. Make someone else an administrator first.")
+    await audit.record(user, "account.delete", user["email"])
+    await accounts.delete_user(user["id"])
+    _clear_cookie(response)
+    return {"status": "deleted"}

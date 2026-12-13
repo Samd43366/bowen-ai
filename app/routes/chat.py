@@ -1,174 +1,176 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
-from fastapi.responses import StreamingResponse
-from app.core.dependencies import get_current_user
-from app.schemas.chat import AskRequest
-from app.services.rag import answer_user_question_stream
-from app.services.firestore_services import (
-    create_chat_session, 
-    get_user_chat_sessions, 
-    get_chat_session, 
-    add_message_to_session
-)
-from app.services.profile_service import extract_and_update_profile
 import json
-from datetime import datetime
-from fastapi import Request
-from app.core.rate_limit import limiter
+import logging
+from typing import Literal
 
-def format_chat_title(question: str, max_len: int = 50) -> str:
-    if len(question) <= max_len:
-        return question
-    truncated = question[:max_len]
-    last_space = truncated.rfind(' ')
-    if last_space > 0:
-        return truncated[:last_space] + "..."
-    return truncated + "..."
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field, field_validator
 
-def get_unique_title(base_title: str, existing_titles: list) -> str:
-    if base_title not in existing_titles:
-        return base_title
-    counter = 2
-    while f"{base_title} ({counter})" in existing_titles:
-        counter += 1
-    return f"{base_title} ({counter})"
+from app import ratelimit
+from app.config import settings
+from app.db import get_pool
+from app.deps import client_ip, csrf_guard, optional_user, require_user
+from app.services import conversations, rag
 
-router = APIRouter(prefix="/user", tags=["User"])
+log = logging.getLogger("bowenai.chat")
+router = APIRouter(prefix="/api", dependencies=[Depends(csrf_guard)])
+_NO_STORE = {"Cache-Control": "no-store"}
 
 
-@router.get("/sessions")
-async def get_sessions(current_user: dict = Depends(get_current_user)):
-    user_id = current_user.get("email")
-    return get_user_chat_sessions(user_id)
+class Turn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=2000)
 
-@router.get("/sessions/{session_id}")
-async def get_session_details(session_id: str, current_user: dict = Depends(get_current_user)):
-    user_id = current_user.get("email")
-    session = get_chat_session(session_id)
-    if not session or session.get("user_id") != user_id:
-        raise HTTPException(status_code=404, detail="Session not found")
-    return session
+
+class AskIn(BaseModel):
+    question: str = Field(min_length=1, max_length=settings.MAX_QUESTION_CHARS)
+    conversation_id: str | None = None
+    history: list[Turn] = Field(default_factory=list, max_length=12)  # used for guests only
+
+    @field_validator("question")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("question is empty")
+        return v
+
+
+class FeedbackIn(BaseModel):
+    kind: Literal["helpful", "wrong"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+def _line(event: dict) -> bytes:
+    return (json.dumps(event, ensure_ascii=False) + "\n").encode()
+
+
+@router.get("/config")
+async def public_config():
+    return JSONResponse(
+        {
+            "app_name": settings.APP_NAME,
+            "org_name": settings.ORG_NAME,
+            "disclaimer": settings.DISCLAIMER,
+            "example_questions": settings.example_questions,
+            "max_question_chars": settings.MAX_QUESTION_CHARS,
+        },
+    )
+
 
 @router.post("/ask")
-@limiter.limit("10/minute")
-async def ask_question(
-    request: Request,
-    payload: AskRequest,
-    background_tasks: BackgroundTasks,
-    current_user: dict = Depends(get_current_user)
-):
-    user_id = current_user.get("email")
-    session_id = payload.session_id
-    history = []
-
-    if not session_id:
-        # User started a new session, check older sessions for context
-        older_sessions = get_user_chat_sessions(user_id)
-        if older_sessions:
-            last_session = older_sessions[0]
-            # Use last 2 messages for slight carry-over context if starting fresh
-            history.extend(last_session.get("messages", [])[-2:])
-
-        existing_titles = [s.get("title") for s in (older_sessions or [])]
-        base_title = format_chat_title(payload.question, max_len=50)
-        title = get_unique_title(base_title, existing_titles)
-        
-        session = create_chat_session(user_id, title)
-        session_id = session["id"]
+async def ask(request: Request, body: AskIn, user=Depends(optional_user)):
+    if user is None:
+        key, spec = f"guest:{client_ip(request)}", settings.GUEST_ASK_RATE_LIMIT
     else:
-        session = get_chat_session(session_id)
-        if not session or session.get("user_id") != user_id:
-            raise HTTPException(status_code=404, detail="Session not found")
-        
-        # INCREASED context window to 10 for better intelligence
-        history.extend(session.get("messages", [])[-10:])
+        key, spec = f"user:{user['id']}", settings.ASK_RATE_LIMIT
+    if not ratelimit.allow(key, spec):
+        raise HTTPException(429, "You are asking too quickly. Wait a moment and try again.")
 
-    add_message_to_session(session_id, "user", payload.question)
-
-    async def event_generator():
-        full_answer = ""
-        user_profile = current_user # Keep current profile for extraction reference
-        
-        async for token_json in answer_user_question_stream(payload.question, history=history, user_profile=user_profile):
-            yield token_json
+    conversation = None
+    if user is not None:
+        if body.conversation_id:
             try:
-                data = json.loads(token_json)
-                if data.get("type") == "token":
-                    full_answer += data.get("content", "")
-            except:
-                pass
-        
-        add_message_to_session(session_id, "ai", full_answer)
-        
-        # Profile Extraction & Personality Update
-        background_tasks.add_task(
-            extract_and_update_profile, 
-            user_id, 
-            payload.question, 
-            full_answer, 
-            user_profile
-        )
-        
-        from app.services.analytics_services import log_query, log_unanswered_question
-        if "I do not have that specific information" in full_answer:
-            log_query(answered=False)
-            import asyncio
-            asyncio.create_task(log_unanswered_question(payload.question))
+                conversation = await conversations.owned(body.conversation_id, user["id"])
+            except Exception:  # malformed uuid
+                conversation = None
+            if conversation is None:
+                raise HTTPException(404, "That conversation was not found.")
+            history = await conversations.history(body.conversation_id)
+            conversation = {"id": str(conversation["id"]), "title": conversation["title"]}
         else:
-            log_query(answered=True)
-        
-        yield json.dumps({"type": "session_info", "session_id": session_id}) + "\n"
-
-    try:
-        return StreamingResponse(
-            event_generator(),
-            media_type="application/x-ndjson"
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to stream: {str(e)}")
-
-
-@router.post("/guest/ask")
-@limiter.limit("10/minute")
-async def ask_guest_question(request: Request, payload: AskRequest):
-    session_id = payload.session_id
-    history = []
-    if session_id:
-        session = get_chat_session(session_id)
-        if session:
-            history.extend(session.get("messages", [])[-6:])
+            history = []
+            conversation = await conversations.create(user["id"], body.question)
+        await conversations.add_message(conversation["id"], "user", body.question)
     else:
-        older_sessions = get_user_chat_sessions("guest")
-        existing_titles = [s.get("title") for s in older_sessions]
-        base_title = format_chat_title(payload.question, max_len=30)
-        title = get_unique_title(base_title, existing_titles)
-        session = create_chat_session("guest", title)
-        session_id = session["id"]
+        history = [t.model_dump() for t in body.history]
 
-    add_message_to_session(session_id, "user", payload.question)
+    async def stream():
+        if conversation:
+            yield _line({"type": "conversation", **conversation})
+        try:
+            async for event in rag.answer_stream(body.question, history):
+                if event["type"] == "done" and conversation:
+                    answered = event["answered"]
+                    message_id = await conversations.add_message(
+                        conversation["id"], "assistant", event["text"],
+                        sources=event["sources"], unanswered=not answered,
+                    )
+                    if not answered:
+                        await conversations.log_unanswered(body.question, user["id"])
+                    yield _line({"type": "done", "message_id": message_id, "answered": answered})
+                elif event["type"] == "done":
+                    if not event["answered"]:
+                        await conversations.log_unanswered(body.question, None)
+                    yield _line({"type": "done", "answered": event["answered"]})
+                else:
+                    yield _line(event)
+        except Exception:
+            log.exception("ask failed")
+            yield _line({"type": "error", "message": "Something went wrong. Try again."})
 
-    async def guest_event_generator():
-        full_answer = ""
-        # Guest has no profile
-        async for token_json in answer_user_question_stream(payload.question, history=history, user_profile=None):
-            yield token_json
-            try:
-                data = json.loads(token_json)
-                if data.get("type") == "token":
-                    full_answer += data.get("content", "")
-            except: pass
-        
-        add_message_to_session(session_id, "ai", full_answer)
-        from app.services.analytics_services import log_query, log_unanswered_question
-        if "I do not have that specific information" in full_answer:
-            log_query(answered=False)
-            import asyncio
-            asyncio.create_task(log_unanswered_question(payload.question))
-        else:
-            log_query(answered=True)
-            
-        yield json.dumps({"type": "session_info", "session_id": session_id}) + "\n"
+    return StreamingResponse(stream(), media_type="application/x-ndjson", headers=_NO_STORE)
 
+
+@router.get("/conversations")
+async def list_conversations(user=Depends(require_user)):
+    return JSONResponse({"conversations": await conversations.list_for(user["id"])}, headers=_NO_STORE)
+
+
+@router.get("/conversations/{conversation_id}")
+async def get_conversation(conversation_id: str, user=Depends(require_user)):
     try:
-        return StreamingResponse(guest_event_generator(), media_type="application/x-ndjson")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to stream guest response: {str(e)}")
+        conv = await conversations.owned(conversation_id, user["id"])
+    except Exception:
+        conv = None
+    if conv is None:
+        raise HTTPException(404, "That conversation was not found.")
+    return JSONResponse(
+        {"id": str(conv["id"]), "title": conv["title"], "messages": await conversations.messages(conversation_id, user["id"])},
+        headers=_NO_STORE,
+    )
+
+
+@router.delete("/conversations/{conversation_id}")
+async def delete_conversation(conversation_id: str, user=Depends(require_user)):
+    try:
+        ok = await conversations.delete(conversation_id, user["id"])
+    except Exception:
+        ok = False
+    if not ok:
+        raise HTTPException(404, "That conversation was not found.")
+    return {"status": "deleted"}
+
+
+@router.post("/messages/{message_id}/feedback")
+async def feedback(message_id: str, body: FeedbackIn, user=Depends(require_user)):
+    try:
+        ok = await conversations.set_feedback(message_id, user["id"], body.kind, body.note)
+    except Exception:
+        ok = False
+    if not ok:
+        raise HTTPException(404, "That message was not found.")
+    return {"status": "saved"}
+
+
+@router.get("/documents/{document_id}/file")
+async def document_file(document_id: str, user=Depends(optional_user)):
+    """Original file for a source card's "Open document". Only for documents an administrator
+    marked downloadable (administrators can always fetch them)."""
+    try:
+        row = await get_pool().fetchrow(
+            "SELECT d.filename, d.content_type, d.allow_download, d.status, f.data FROM documents d "
+            "JOIN document_files f ON f.document_id = d.id WHERE d.id = $1::uuid",
+            document_id,
+        )
+    except Exception:
+        row = None
+    is_admin = user is not None and user["role"] == "admin"
+    if row is None or not (row["allow_download"] and row["status"] == "ready" or is_admin):
+        raise HTTPException(404, "Document not found.")
+    name = "".join(c for c in (row["filename"] or "document") if c.isalnum() or c in " ._-")[:100] or "document"
+    return Response(
+        bytes(row["data"]),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store"},
+    )
