@@ -52,7 +52,7 @@ async def public_config():
             "app_name": settings.APP_NAME,
             "org_name": settings.ORG_NAME,
             "disclaimer": settings.DISCLAIMER,
-            "show_citations": settings.SHOW_CITATIONS,
+            "citations": settings.CITATIONS,
             "example_questions": settings.example_questions,
             "max_question_chars": settings.MAX_QUESTION_CHARS,
         },

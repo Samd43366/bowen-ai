@@ -93,6 +93,8 @@
 .src .foot { display: flex; justify-content: space-between; align-items: center; gap: 4px 12px; flex-wrap: wrap; min-height: 12px; padding-bottom: 6px; }
 .src .foot a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 13.5px; font-weight: 600; text-decoration: none; }
 .src .foot svg { width: 15px; height: 15px; }
+.inline-sources.always { display: flex; }
+.src.plain { padding-top: 16px; }
 .inline-sources { display: none; flex-direction: column; gap: 22px; padding-top: 6px; }
 
 @media (max-width: 1099px) {

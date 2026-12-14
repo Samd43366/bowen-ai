@@ -203,5 +203,5 @@ async def test_public_document_list_shows_only_ready_titles(client):
     assert set(body[0]) == {"title", "category", "updated_at"}
 
 
-async def test_citations_are_hidden_for_students_by_default(client):
-    assert (await client.get("/api/config")).json()["show_citations"] is False
+async def test_citation_mode_is_exposed_and_defaults_to_collapsed(client):
+    assert (await client.get("/api/config")).json()["citations"] == "collapsed"

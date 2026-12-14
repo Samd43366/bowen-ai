@@ -10,7 +10,8 @@ class Settings(BaseSettings):
     ORG_NAME: str = ""  # the organisation the assistant speaks for, e.g. a university name
     DISCLAIMER: str = "Independent student project. Not affiliated with or endorsed by Bowen University."
     EXAMPLE_QUESTIONS: str = "How do I register late for a course?|What happens if I miss an exam?|Where do I pay a fee and get a receipt?"  # separated by |
-    SHOW_CITATIONS: bool = False  # students see plain answers; administrators always see sources
+    # How students see sources: hidden | collapsed (a "Show sources" link under each answer) | visible. Administrators always see them.
+    CITATIONS: Literal["hidden", "collapsed", "visible"] = "collapsed"
     HANDOVER_TEXT: str = "Please contact the Registry or the relevant office directly."
 
     # --- Environment ---

@@ -7,8 +7,9 @@ for (const id of ["app", "rail", "scrim", "thread", "title", "answeredFrom", "fo
   nodes[id] = document.getElementById(id);
 }
 
-// Students see plain answers unless the site owner turns citations on. Administrators always see them.
-const showCites = () => !!state.config.show_citations || state.user?.role === "admin";
+// hidden: plain answers. collapsed: plain answers plus a "Show sources" link. visible: [n] chips and a side panel. Admins always see them.
+const citeMode = () => (state.user?.role === "admin" ? "visible" : state.config.citations || "collapsed");
+const showCites = () => citeMode() === "visible";
 
 // ---------- start ----------
 
@@ -188,8 +189,10 @@ function paintAssistant(root, m, i) {
     kids.push(el("div", { class: "turn-error", role: "alert" }, el("span", { text: m.error }), el("button", { class: "btn secondary", type: "button", text: "Try again", onclick: () => retry(i) })));
   }
   if (!m.pending && !m.error && m.content) kids.push(buildActions(m, i));
-  if (m.sources?.length && showCites()) {
-    kids.push(el("section", { class: "inline-sources", "aria-label": "Sources" }, el("h2", { text: "Sources" }), ...m.sources.map((s) => sourceCard(s, `m${i}-`, m))));
+  const mode = citeMode();
+  if (m.sources?.length && (mode === "visible" || (mode === "collapsed" && m.showSources))) {
+    kids.push(el("section", { id: `m${i}-sources`, class: "inline-sources" + (mode === "collapsed" ? " always" : ""), "aria-label": "Sources" },
+      el("h2", { text: "Sources" }), ...m.sources.map((s) => sourceCard(s, `m${i}-`, m, mode === "collapsed"))));
   }
   root.replaceChildren(...kids);
 }
@@ -199,6 +202,11 @@ function buildActions(m, i) {
   wrap.append(el("button", { class: "btn secondary", type: "button", html: `${icon("copy")} Copy`, onclick: async (e) => {
     try { await navigator.clipboard.writeText(showCites() ? m.content : stripCitations(m.content)); toast("Copied"); } catch { toast("Could not copy. Select the text and copy it."); }
   } }));
+  if (citeMode() === "collapsed" && m.sources?.length && m.answered !== false) {
+    wrap.append(el("button", { class: "btn secondary", type: "button", "aria-expanded": !!m.showSources, "aria-controls": `m${i}-sources`,
+      text: m.showSources ? "Hide sources" : `Show sources (${m.sources.length})`,
+      onclick: () => { m.showSources = !m.showSources; paintAssistant(nodes.thread.querySelector(`.turn.assistant[data-idx="${i}"]`), m, i); } }));
+  }
   if (state.user && m.id && m.answered !== false) {
     for (const [kind, label, ic] of [["helpful", "This helped", "check"], ["wrong", "Report a wrong answer", "flag"]]) {
       wrap.append(el("button", { class: "btn secondary", type: "button", "aria-pressed": m.feedback === kind ? "true" : "false", html: `${icon(ic)} ${label}`, onclick: () => rate(m, kind, i) }));
@@ -234,7 +242,7 @@ function bestSentence(excerpt, answer, n) {
   return best;
 }
 
-function sourceCard(s, prefix, m) {
+function sourceCard(s, prefix, m, plain = false) {
   const quote = el("blockquote");
   const hit = m ? bestSentence(s.excerpt, m.content, s.n) : null;
   quote.append("“");
@@ -243,8 +251,8 @@ function sourceCard(s, prefix, m) {
     quote.append(before, el("mark", { text: hit }), after);
   } else quote.append(s.excerpt);
   quote.append("”");
-  return el("article", { class: "src", id: `${prefix}source-${s.n}` },
-    el("span", { class: "tab", text: s.n }),
+  return el("article", { class: "src" + (plain ? " plain" : ""), id: `${prefix}source-${s.n}` },
+    plain ? null : el("span", { class: "tab", text: s.n }),
     el("div", {}, el("div", { class: "title", text: s.title }), s.heading ? el("div", { class: "section", text: s.heading }) : null),
     quote,
     el("div", { class: "foot" },

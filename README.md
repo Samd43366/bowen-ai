@@ -7,7 +7,7 @@ A document-grounded assistant for students. Administrators upload the handbook, 
 ## What it does
 
 - **Chat** with streamed answers, saved conversations for signed-in users, "this helped / report a wrong answer" feedback.
-- **Sources**: every answer is retrieved from specific document passages. Showing them to students is a switch (`SHOW_CITATIONS`); administrators always see them.
+- **Sources**: every answer is retrieved from specific document passages. How students see them is a setting (`CITATIONS`: hidden, collapsed or visible); administrators always see them.
 - **Accounts**: email and password (Argon2id), 6-digit email verification, password reset, server-side sessions in an httpOnly cookie, lockout after repeated failures.
 - **Admin area**: upload / replace / remove documents (PDF, Word, text, Markdown) with indexing status, unanswered questions, feedback review, users and roles, activity log.
 - **Retrieval**: Postgres + pgvector, hybrid (vector + full-text) search fused with reciprocal rank fusion.
