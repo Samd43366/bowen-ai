@@ -52,9 +52,22 @@ async def public_config():
             "app_name": settings.APP_NAME,
             "org_name": settings.ORG_NAME,
             "disclaimer": settings.DISCLAIMER,
+            "show_citations": settings.SHOW_CITATIONS,
             "example_questions": settings.example_questions,
             "max_question_chars": settings.MAX_QUESTION_CHARS,
         },
+    )
+
+
+@router.get("/documents")
+async def public_documents():
+    """Titles of the documents answers are drawn from. No content, no filenames."""
+    rows = await get_pool().fetch(
+        "SELECT title, category, updated_at FROM documents WHERE status = 'ready' ORDER BY category, title"
+    )
+    return JSONResponse(
+        {"documents": [{"title": r["title"], "category": r["category"], "updated_at": r["updated_at"].isoformat()} for r in rows]},
+        headers=_NO_STORE,
     )
 
 

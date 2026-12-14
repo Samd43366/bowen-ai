@@ -9,8 +9,9 @@ class Settings(BaseSettings):
     APP_NAME: str = "Bowen AI"
     ORG_NAME: str = ""  # the organisation the assistant speaks for, e.g. a university name
     DISCLAIMER: str = "Independent student project. Not affiliated with or endorsed by Bowen University."
-    EXAMPLE_QUESTIONS: str = ""  # separated by |
-    HANDOVER_TEXT: str = "Please contact the relevant office directly."
+    EXAMPLE_QUESTIONS: str = "How do I register late for a course?|What happens if I miss an exam?|Where do I pay a fee and get a receipt?"  # separated by |
+    SHOW_CITATIONS: bool = False  # students see plain answers; administrators always see sources
+    HANDOVER_TEXT: str = "Please contact the Registry or the relevant office directly."
 
     # --- Environment ---
     APP_ENV: Literal["development", "production"] = "development"

@@ -13,6 +13,7 @@ from slowapi.errors import RateLimitExceeded
 from app import db
 from app.config import settings
 from app.limiter import limiter
+from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
 from app.routes.chat import router as chat_router
 from app.security import SecurityHeadersMiddleware, UploadLimitMiddleware
@@ -65,12 +66,7 @@ if settings.allowed_origins:
 app.include_router(auth_router)
 app.include_router(chat_router)
 
-try:  # admin API arrives in the next step
-    from app.routes.admin import router as admin_router
-
-    app.include_router(admin_router)
-except ImportError:
-    pass
+app.include_router(admin_router)
 
 
 @app.get("/health")

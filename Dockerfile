@@ -9,8 +9,7 @@ RUN pip install -r requirements.txt
 COPY app ./app
 COPY frontend ./frontend
 COPY scripts ./scripts
-COPY demo_corpus ./demo_corpus
-COPY eval ./eval
+COPY sample_docs ./sample_docs
 
 RUN useradd --create-home --uid 10001 appuser && chown -R appuser /srv
 USER appuser

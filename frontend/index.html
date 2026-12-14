@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bowen AI</title>
+<meta name="description" content="Ask questions about rules, fees and deadlines. Every answer shows the document passage it came from.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600&family=Public+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/chat.css">
+</head>
+<body>
+<a class="skip" href="#q">Skip to the question box</a>
+<div class="app" id="app">
+  <aside class="rail" id="rail" aria-label="Sidebar">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" role="img" aria-label="Bowen AI mark"><rect width="32" height="32" rx="8" fill="#1E3F9A"/><path d="M9 9h8a4 4 0 010 7.5H9zM9 16.5h9a4 4 0 010 7.5H9z" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>
+      <span>Bowen AI</span>
+    </a>
+    <button class="btn primary new-chat" id="newChat" type="button"></button>
+    <nav aria-label="Chat history" id="history" hidden>
+      <h2>Recent</h2>
+      <div id="historyList"></div>
+    </nav>
+    <div class="guest-card" id="guestCard" hidden>
+      <span>Sign in to keep your chats and get answers that fit your level.</span>
+      <a class="btn secondary" href="/sign-in.html">Sign in or create account</a>
+    </div>
+    <div class="rail-foot">
+      <div class="who" id="who" hidden>
+        <div class="avatar" id="whoAvatar" aria-hidden="true"></div>
+        <div class="meta"><b id="whoName"></b><span id="whoRole"></span></div>
+        <button class="icon-btn" id="openSettings" type="button" aria-label="Account settings"></button>
+      </div>
+      <p class="disclaimer" id="disclaimer"></p>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" id="menu" type="button" aria-label="Open menu" aria-controls="rail"></button>
+      <h1 id="title">New chat</h1>
+      <span class="answered-from" id="answeredFrom"></span>
+      <button class="icon-btn" id="deleteChat" type="button" aria-label="Delete this chat" hidden></button>
+      <button class="icon-btn only-mobile" id="newChatMobile" type="button" aria-label="New chat"></button>
+    </header>
+    <div class="scroll" id="scroll"><div class="thread" id="thread"></div></div>
+    <div class="composer">
+      <form id="form" autocomplete="off">
+        <label class="sr-only" for="q">Ask a question</label>
+        <textarea id="q" rows="1" placeholder="Ask a question" maxlength="1000"></textarea>
+        <button class="send" id="send" type="submit" aria-label="Send question"></button>
+      </form>
+      <p class="fine">Answers come only from the documents your administrators have added. Check the cited source for anything important.</p>
+    </div>
+    <div class="sr-only" role="status" aria-live="polite" id="status"></div>
+  </main>
+
+  <aside class="sources" id="sourcesPanel" aria-label="Sources for this answer" hidden></aside>
+</div>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <form class="dialog-body" id="profileForm">
+    <h2 id="settingsTitle">Account</h2>
+    <div class="field"><label for="pName">Name</label><input class="input" id="pName" name="name" required minlength="2" maxlength="80" autocomplete="name"></div>
+    <div class="field"><label for="pLevel">Level</label>
+      <select class="input" id="pLevel" name="level">
+        <option value="">Not set</option><option>100</option><option>200</option><option>300</option><option>400</option><option>500</option><option>Postgraduate</option><option>Staff</option>
+      </select></div>
+    <div class="field"><label for="pDept">Department</label><input class="input" id="pDept" name="department" maxlength="80" autocomplete="off"></div>
+    <p class="form-error" id="profileError" hidden></p>
+    <div class="dialog-actions">
+      <a class="btn quiet" id="adminLink" href="/admin.html" hidden>Open admin</a>
+      <button class="btn secondary" type="button" id="signOut">Sign out</button>
+      <button class="btn primary" type="submit">Save</button>
+    </div>
+    <hr style="border:0;border-top:1px solid var(--line);width:100%">
+    <div class="field"><label for="delPw">Delete my account and chats</label>
+      <span class="hint">This cannot be undone. Enter your password to confirm.</span>
+      <input class="input" id="delPw" type="password" autocomplete="current-password"></div>
+    <p class="form-error" id="deleteError" hidden></p>
+    <div class="dialog-actions">
+      <button class="btn secondary" type="button" id="closeSettings">Close</button>
+      <button class="btn danger" type="button" id="deleteAccount">Delete account</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/vendor/marked.min.js"></script>
+<script src="/vendor/purify.min.js"></script>
+<script type="module" src="/js/chat.js"></script>
+</body>
+</html>

@@ -38,6 +38,7 @@ def source_cards(chunks: list[dict]) -> list[dict]:
             "heading": c["heading"] or None,
             "excerpt": _excerpt(c["content"]),
             "allow_download": bool(c["allow_download"]),
+            "updated_at": c["updated_at"].isoformat(),
         }
         for i, c in enumerate(chunks, 1)
     ]

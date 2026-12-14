@@ -193,3 +193,15 @@ async def test_security_headers_and_strict_csp(client):
     r = await client.get("/api/config")
     csp = r.headers["content-security-policy"]
     assert "script-src 'self'" in csp and "unsafe-inline" not in csp and "frame-ancestors 'none'" in csp
+
+
+async def test_public_document_list_shows_only_ready_titles(client):
+    await add_doc(title="Ready one")
+    await add_doc(title="Still processing", process=False)
+    body = (await client.get("/api/documents")).json()["documents"]
+    assert [d["title"] for d in body] == ["Ready one"]
+    assert set(body[0]) == {"title", "category", "updated_at"}
+
+
+async def test_citations_are_hidden_for_students_by_default(client):
+    assert (await client.get("/api/config")).json()["show_citations"] is False

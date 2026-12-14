@@ -1,10 +1,10 @@
-"""Load the demo corpus (the fictional Palmgrove Estates Ltd) into the shared demo library.
+"""Load the fictional "Northgate University" sample documents into the database.
 
-    python -m scripts.seed_demo                # seed demo_corpus/
-    python -m scripts.seed_demo --wipe         # remove existing demo documents first
-    python -m scripts.seed_demo --fixtures     # also load eval/fixtures (prompt-injection test file)
+    python -m scripts.seed_demo                 # load sample_docs/
+    python -m scripts.seed_demo --dir some/dir  # load your own .md/.txt files (same front matter)
 
-Re-running is safe: documents are keyed by the `doc_id` in their front matter and replaced in place.
+Each file starts with front matter (title, category, allow_download). Re-running replaces
+documents with the same title, so it is safe to repeat.
 """
 import argparse
 import asyncio
@@ -13,8 +13,7 @@ import sys
 from pathlib import Path
 
 from app import db
-from app.services.ingest import ingest
-from app.services.sessions import DEMO_OWNER
+from app.services.ingest import create_document, process_document
 
 ROOT = Path(__file__).resolve().parent.parent
 _FRONT = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
@@ -32,44 +31,35 @@ def parse_front_matter(raw: str) -> tuple[dict, str]:
     return meta, raw[m.end():]
 
 
-def load_dir(directory: Path) -> list[dict]:
-    docs = []
-    for path in sorted(directory.glob("*.md")):
-        meta, body = parse_front_matter(path.read_text(encoding="utf-8"))
-        key = meta.get("doc_id") or path.stem
-        docs.append({"key": key, "title": meta.get("title") or path.stem, "text": body, "filename": path.name,
-                     "size": path.stat().st_size})
-    return docs
-
-
-async def seed(directories: list[Path], wipe: bool = False) -> int:
-    if wipe:
-        async with db.get_pool().acquire() as conn:
-            await conn.execute("DELETE FROM documents WHERE owner = $1", DEMO_OWNER)
+async def seed(directory: Path) -> int:
     count = 0
-    for directory in directories:
-        for d in load_dir(directory):
-            res = await ingest(owner=DEMO_OWNER, title=d["title"], doc_key=d["key"], text=d["text"],
-                               filename=d["filename"], size_bytes=d["size"], replace=True)
-            print(f"  {d['key']:<8} {d['title']:<45} {res.get('n_chunks', '?')} chunks")
-            count += 1
+    for path in sorted([*directory.glob("*.md"), *directory.glob("*.txt")]):
+        meta, body = parse_front_matter(path.read_text(encoding="utf-8"))
+        title = meta.get("title") or path.stem
+        await db.get_pool().execute("DELETE FROM documents WHERE title = $1", title)
+        doc_id = await create_document(
+            title=title, category=meta.get("category", "General"), filename=path.name,
+            content_type="text/markdown", data=body.encode(), uploaded_by=None,
+            allow_download=meta.get("allow_download", "false").lower() == "true",
+        )
+        await process_document(doc_id)
+        row = await db.get_pool().fetchrow("SELECT status, n_chunks, error FROM documents WHERE id = $1", doc_id)
+        print(f"  {title:<40} {row['status']:<8} {row['n_chunks']} passages {row['error'] or ''}")
+        count += 1
     return count
 
 
 async def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dir", type=Path, default=ROOT / "demo_corpus")
-    ap.add_argument("--fixtures", action="store_true", help="also load eval/fixtures (injection test file)")
-    ap.add_argument("--wipe", action="store_true", help="delete existing demo documents first")
+    ap.add_argument("--dir", type=Path, default=ROOT / "sample_docs")
     args = ap.parse_args()
-    dirs = [args.dir] + ([ROOT / "eval" / "fixtures"] if args.fixtures else [])
     await db.init_pool()
     await db.init_schema()
     try:
-        n = await seed(dirs, args.wipe)
+        n = await seed(args.dir)
     finally:
         await db.close_pool()
-    print(f"Seeded {n} document(s).")
+    print(f"Loaded {n} document(s).")
 
 
 if __name__ == "__main__":

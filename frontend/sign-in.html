@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in - Bowen AI</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600&family=Public+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/auth.css">
+</head>
+<body>
+<div class="auth">
+  <main>
+    <div class="col">
+      <a class="brand" href="/">
+        <svg viewBox="0 0 32 32" role="img" aria-label="Bowen AI mark"><rect width="32" height="32" rx="8" fill="#1E3F9A"/><path d="M9 9h8a4 4 0 010 7.5H9zM9 16.5h9a4 4 0 010 7.5H9z" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>
+        <span>Bowen AI</span>
+      </a>
+
+      <!-- Sign in / create account -->
+      <section id="viewAuth" class="stack" style="gap:24px">
+        <div><h1 id="authTitle">Sign in</h1><p class="lede" id="authLede">Keep your chat history and get answers that fit your level and department.</p></div>
+        <div class="tabs" role="tablist" aria-label="Account">
+          <button type="button" role="tab" id="tabIn" aria-selected="true" aria-controls="formIn">Sign in</button>
+          <button type="button" role="tab" id="tabUp" aria-selected="false" aria-controls="formUp">Create account</button>
+        </div>
+        <p class="form-ok" id="authOk" role="status" hidden></p>
+        <p class="form-error" id="authError" role="alert" hidden></p>
+
+        <form id="formIn" class="stack" novalidate>
+          <div class="field"><label for="inEmail">Email</label><input class="input" id="inEmail" type="email" autocomplete="email" required placeholder="you@example.com"></div>
+          <div class="field">
+            <div class="label-row"><label for="inPw">Password</label><button class="link-btn" type="button" id="toForgot">Forgot password</button></div>
+            <div class="pw-wrap"><input class="input" id="inPw" type="password" autocomplete="current-password" required><button class="icon-btn" type="button" data-toggle="inPw" aria-label="Show password"></button></div>
+          </div>
+          <button class="btn primary submit" type="submit">Sign in</button>
+        </form>
+
+        <form id="formUp" class="stack" hidden novalidate>
+          <div class="field"><label for="upName">Full name</label><input class="input" id="upName" autocomplete="name" required minlength="2" maxlength="80"></div>
+          <div class="field"><label for="upEmail">Email</label><input class="input" id="upEmail" type="email" autocomplete="email" required placeholder="you@example.com"></div>
+          <div class="row2">
+            <div class="field"><label for="upLevel">Level <span class="hint">(optional)</span></label>
+              <select class="input" id="upLevel"><option value="">Not set</option><option>100</option><option>200</option><option>300</option><option>400</option><option>500</option><option>Postgraduate</option><option>Staff</option></select></div>
+            <div class="field"><label for="upDept">Department <span class="hint">(optional)</span></label><input class="input" id="upDept" maxlength="80"></div>
+          </div>
+          <div class="field">
+            <label for="upPw">Password</label>
+            <div class="pw-wrap"><input class="input" id="upPw" type="password" autocomplete="new-password" required minlength="10" aria-describedby="pwHint"><button class="icon-btn" type="button" data-toggle="upPw" aria-label="Show password"></button></div>
+            <span class="hint" id="pwHint">At least 10 characters. A few random words works well.</span>
+          </div>
+          <button class="btn primary submit" type="submit">Create account</button>
+        </form>
+
+        <p class="links"><a href="/">Ask a question without an account</a></p>
+        <p class="fine">By continuing you agree to the <a href="/terms.html">Terms and Privacy Policy</a>. <span id="disclaimer"></span></p>
+      </section>
+
+      <!-- Email code -->
+      <section id="viewVerify" class="stack" style="gap:24px" hidden>
+        <div><h1>Check your email</h1><p class="lede">We sent a 6-digit code to <strong id="verifyEmail"></strong>. It expires in 10 minutes.</p></div>
+        <p class="form-error" id="verifyError" role="alert" hidden></p>
+        <form id="formVerify" class="stack" novalidate>
+          <fieldset class="codes"><legend>Verification code</legend>
+            <input class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Digit 1 of 6">
+            <input class="code" inputmode="numeric" maxlength="1" aria-label="Digit 2 of 6">
+            <input class="code" inputmode="numeric" maxlength="1" aria-label="Digit 3 of 6">
+            <input class="code" inputmode="numeric" maxlength="1" aria-label="Digit 4 of 6">
+            <input class="code" inputmode="numeric" maxlength="1" aria-label="Digit 5 of 6">
+            <input class="code" inputmode="numeric" maxlength="1" aria-label="Digit 6 of 6">
+          </fieldset>
+          <button class="btn primary submit" type="submit">Verify and continue</button>
+        </form>
+        <p class="links"><span>Did not get it? <button class="link-btn" type="button" id="resend">Send a new code</button></span><button class="link-btn" type="button" id="changeEmail">Use a different email</button></p>
+      </section>
+
+      <!-- Forgot password -->
+      <section id="viewForgot" class="stack" style="gap:24px" hidden>
+        <div><h1>Reset your password</h1><p class="lede" id="forgotLede">Enter your email and we will send you a code.</p></div>
+        <p class="form-error" id="forgotError" role="alert" hidden></p>
+        <form id="formForgot" class="stack" novalidate>
+          <div class="field"><label for="fgEmail">Email</label><input class="input" id="fgEmail" type="email" autocomplete="email" required></div>
+          <button class="btn primary submit" type="submit">Send code</button>
+        </form>
+        <form id="formReset" class="stack" hidden novalidate>
+          <div class="field"><label for="rsCode">6-digit code</label><input class="input" id="rsCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>
+          <div class="field"><label for="rsPw">New password</label>
+            <div class="pw-wrap"><input class="input" id="rsPw" type="password" autocomplete="new-password" required minlength="10"><button class="icon-btn" type="button" data-toggle="rsPw" aria-label="Show password"></button></div></div>
+          <button class="btn primary submit" type="submit">Change password</button>
+        </form>
+        <p class="links"><button class="link-btn" type="button" id="backToSignIn">Back to sign in</button></p>
+      </section>
+    </div>
+  </main>
+  <aside aria-hidden="false">
+    <h2>An answer is only as good as the page it came from.</h2>
+    <p>Bowen AI quotes the document next to every answer. If the documents do not cover your question, it tells you and sends you to the right office.</p>
+    <div class="sample">
+      <span class="tab">1</span>
+      <div><b>Student Handbook</b><br><small>Example of a source card</small></div>
+      <blockquote>“<mark>The exact sentence the answer relied on</mark> appears here, in the document’s own words.”</blockquote>
+    </div>
+  </aside>
+</div>
+<script type="module" src="/js/auth.js"></script>
+</body>
+</html>

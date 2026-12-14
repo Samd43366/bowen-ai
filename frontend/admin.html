@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin - Bowen AI</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600&family=Public+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+<div class="shell" id="shell" hidden>
+  <aside class="adminnav">
+    <a class="brand" href="/admin.html">
+      <svg viewBox="0 0 32 32" role="img" aria-label="Bowen AI mark"><rect width="32" height="32" rx="8" fill="#1E3F9A"/><path d="M9 9h8a4 4 0 010 7.5H9zM9 16.5h9a4 4 0 010 7.5H9z" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>
+      <span>Bowen AI<small>Admin</small></span>
+    </a>
+    <nav aria-label="Admin" id="nav"></nav>
+    <div class="foot">
+      <a href="/">Back to chat</a>
+      <p class="disclaimer" id="disclaimer"></p>
+    </div>
+  </aside>
+  <main class="adminmain" id="main" tabindex="-1"></main>
+</div>
+<div class="denied" id="denied" hidden>
+  <h1 id="deniedTitle">Administrators only</h1>
+  <p id="deniedText">Your account does not have access to this area.</p>
+  <a class="btn primary" href="/">Back to chat</a>
+</div>
+
+<dialog id="addDialog" aria-labelledby="addTitle">
+  <form class="dialog-body" id="addForm">
+    <h2 id="addTitle">Add document</h2>
+    <div class="field"><label for="addFile">File</label><input class="input" id="addFile" type="file" accept=".pdf,.docx,.txt,.md" required><span class="hint">PDF, Word (.docx), .txt or .md. Scanned pages without text are not supported.</span></div>
+    <div class="field"><label for="addTitleInput">Title</label><input class="input" id="addTitleInput" maxlength="160" placeholder="Taken from the file name if left empty"></div>
+    <div class="field"><label for="addCategory">Category</label><input class="input" id="addCategory" list="categories" maxlength="60" value="General"><datalist id="categories"></datalist></div>
+    <label class="checkrow"><input type="checkbox" id="addDownload"><span>Let students download the original file from source cards<br><span class="hint">Leave off for anything that is not meant to be public.</span></span></label>
+    <p class="form-error" id="addError" role="alert" hidden></p>
+    <div class="dialog-actions"><button class="btn secondary" type="button" id="addCancel">Cancel</button><button class="btn primary" type="submit">Upload</button></div>
+  </form>
+</dialog>
+<input type="file" id="replaceInput" accept=".pdf,.docx,.txt,.md" hidden>
+
+<script type="module" src="/js/admin.js"></script>
+</body>
+</html>

@@ -30,7 +30,7 @@ WITH dense AS (
     FROM (SELECT id, r FROM dense UNION ALL SELECT id, r FROM lexical) u
     GROUP BY id
 )
-SELECT c.id, c.chunk_index, c.heading, c.content, d.id AS document_id, d.title, d.category, d.allow_download,
+SELECT c.id, c.chunk_index, c.heading, c.content, d.id AS document_id, d.title, d.category, d.allow_download, d.updated_at,
        f.score, 1 - (c.embedding <=> $1::vector) AS cosine
 FROM fused f
 JOIN chunks c ON c.id = f.id
