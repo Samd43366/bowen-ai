@@ -1,0 +1,5 @@
+.legal { max-width: 720px; margin: 0 auto; padding: 40px 24px 80px; display: flex; flex-direction: column; gap: 16px; }
+.legal h1 { font-family: var(--serif); font-weight: 500; font-size: 34px; margin-top: 16px; }
+.legal h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; margin-top: 16px; }
+.legal p { color: var(--ink-2); font-size: 16.5px; }
+.legal .notice { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-ink); padding: 12px 14px; border-radius: 10px; font-size: 15px; }

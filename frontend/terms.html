@@ -1,101 +1,37 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>Bowen AI</title>
-    <link rel="icon" type="image/png" href="https://bowen.edu.ng/wp-content/uploads/2019/08/new_bowen_logo-1.png">
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <!-- Icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="style.css">
-    
-    <style>
-        body { padding: 2rem; overflow-y: auto; display: block; }
-        .legal-container {
-            max-width: 800px;
-            margin: 0 auto;
-            background: rgba(0, 0, 0, 0.4);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            border-radius: 16px;
-            padding: 3rem;
-            backdrop-filter: blur(10px);
-        }
-        .legal-container h1 {
-            color: var(--primary);
-            margin-bottom: 0.5rem;
-            font-size: 2.5rem;
-        }
-        .legal-container h2 {
-            color: var(--text-color);
-            margin-top: 2rem;
-            margin-bottom: 1rem;
-            font-size: 1.5rem;
-            border-bottom: 1px solid rgba(255,255,255,0.1);
-            padding-bottom: 0.5rem;
-        }
-        .legal-container p, .legal-container li {
-            color: var(--text-muted);
-            line-height: 1.8;
-            font-size: 1.05rem;
-            margin-bottom: 1rem;
-        }
-        .legal-container ul {
-            margin-left: 2rem;
-            margin-bottom: 1.5rem;
-        }
-        .back-link {
-            display: inline-block;
-            margin-bottom: 2rem;
-            color: var(--primary);
-            text-decoration: none;
-            font-weight: 500;
-            transition: color 0.2s;
-        }
-        .back-link:hover { color: white; }
-        
-        /* Light mode overrides */
-        @media (prefers-color-scheme: light) {
-            .legal-container {
-                background: white;
-                border: 1px solid var(--border-light);
-            }
-        }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terms and privacy - Bowen AI</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600&family=Public+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/legal.css">
 </head>
-<body class="dark-mode"> <!-- Force dark mode style foundation -->
-    <a href="javascript:history.back()" class="back-link"><i class="fas fa-arrow-left"></i> Return to Sign In</a>
-    
-    <div class="legal-container">
-        <h1>Terms & Privacy Policy</h1>
-        <p>Last updated: April 2026</p>
-        
-        <h2>1. Acceptance of Terms</h2>
-        <p>By creating an account and using Bowen AI, you agree to these Terms and Conditions. Bowen AI serves as an intelligent academic assistant to help you navigate campus life, academic procedures, and general inquiries at Bowen University.</p>
+<body>
+<main class="legal">
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" role="img" aria-label="Bowen AI mark"><rect width="32" height="32" rx="8" fill="#1E3F9A"/><path d="M9 9h8a4 4 0 010 7.5H9zM9 16.5h9a4 4 0 010 7.5H9z" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg><span>Bowen AI</span></a>
+  <h1>Terms and privacy</h1>
+  <p class="notice">Independent student project. Not affiliated with or endorsed by Bowen University.</p>
 
-        <h2>2. Data Collection and Background Profiling</h2>
-        <p>To provide a highly personalized, "intelligent" experience, Bowen AI utilizes automated systems to analyze your usage. By using this service, you explicitly consent to the following:</p>
-        <ul>
-            <li><strong>Automated Profile Extraction:</strong> Our background AI engine continuously analyzes your chat conversations to deduce your personal academic metadata, such as your <strong>Level, Department, Hostel, and Role</strong>. This data is extracted and stored in your profile automatically to ensure future answers are perfectly tailored to you.</li>
-            <li><strong>Chat History Retention:</strong> Your entire conversation history with the AI is stored permanently in our database to allow seamless continuation across sessions and devices.</li>
-            <li><strong>Verification Analytics:</strong> Non-sensitive usage data may be compiled to help university administrators identify "Knowledge Gaps" in our repository.</li>
-        </ul>
+  <h2>What this is</h2>
+  <p>Bowen AI answers questions using only documents that its administrators have uploaded. It shows the passage each answer came from. It can be wrong, so check the cited source before you act on anything important. It cannot approve requests, change records or take payments.</p>
 
-        <h2>3. Third-Party AI Processing</h2>
-        <p>Your inquiries are processed by advanced Large Language Models to generate intelligent responses. This means your text prompts are securely transmitted to third-party providers (such as Groq and Hugging Face) purely for the purpose of inference generation. These providers are bound by strict SLAs regarding data transience.</p>
+  <h2>What we store</h2>
+  <p>If you create an account we store your name, email address, optional level and department, and a salted hash of your password (never the password). If you are signed in, we also store your questions, the answers and the sources shown, so you can return to your chats. If you ask without an account, nothing about your chat is saved.</p>
+  <p>Administrators can see the questions that the documents could not answer, together with the name on the account that asked, and any answer you report as wrong. They cannot read your other chats through the admin area.</p>
 
-        <h2>4. Educational & Advisory Purpose</h2>
-        <p>While Bowen AI is designed carefully referencing official university documents, it functions as an advisory tool. For critical matters (such as exact tuition deadlines or registration portals), you should always verify the AI's provided Actionable Links directly via the official Bowen University portals.</p>
+  <h2>Third-party services</h2>
+  <p>To answer a question, the text of your question and the retrieved document passages are sent to an AI provider (Groq) and to an embedding provider (Google Gemini). Do not type passwords, card numbers or other secrets into the question box. Emails with verification codes are sent through the email provider the site owner configures.</p>
 
-        <h2>5. Account Security</h2>
-        <p>You are responsible for maintaining the confidentiality of your account password and OTPs. Because your profile dynamically remembers your academic status, unauthorized access to your account exposes your personalized metadata.</p>
-        
-        <div style="margin-top: 3rem; text-align: center; font-size: 0.9rem; color: var(--text-muted);">
-            <p>If you do not agree to these terms, you may not use the Bowen AI platform.</p>
-        </div>
-    </div>
+  <h2>Cookies</h2>
+  <p>One cookie keeps you signed in. It is not used for advertising or tracking.</p>
+
+  <h2>Deleting your data</h2>
+  <p>Open Account settings and choose Delete account. This removes your profile, sign-ins and every saved chat. You can also delete a single chat from its page.</p>
+
+  <p><a href="/">Back to Bowen AI</a></p>
+</main>
 </body>
 </html>
