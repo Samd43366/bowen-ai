@@ -1,12 +1,15 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from uuid import UUID
+
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.config import settings
 from app.deps import COOKIE, client_ip, csrf_guard, optional_user, require_user
+from app.db import get_pool
 from app.limiter import limiter
-from app.services import accounts, audit
+from app.services import accounts, audit, org
 from app.services.accounts import AccountError
 from app.services.mailer import MailError, send_code
 
@@ -20,6 +23,7 @@ class Name(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     level: str | None = None
     department: str | None = Field(default=None, max_length=80)
+    department_id: UUID | None = None  # chosen from the university structure; sets college too
 
     @field_validator("name", "department")
     @classmethod
@@ -85,6 +89,14 @@ async def _send(user, purpose: str) -> None:
         raise HTTPException(503, "We could not send the email. Try again in a few minutes.")
 
 
+async def _set_department(user_id, department_id) -> None:
+    try:
+        async with get_pool().acquire() as conn:
+            await org.set_department(conn, user_id, department_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
 def _fail(exc: AccountError):
     raise HTTPException(exc.status, exc.message)
 
@@ -102,11 +114,13 @@ async def register(request: Request, body: RegisterIn):
         user = await accounts.create_user(
             email=email, name=body.name, password=body.password, level=body.level, department=body.department
         )
+        await _set_department(user["id"], body.department_id)
         await _send(user, "verify")
     elif not existing["email_verified"]:
         await accounts.refresh_unverified(
             existing["id"], name=body.name, password=body.password, level=body.level, department=body.department
         )
+        await _set_department(existing["id"], body.department_id)
         await _send(existing, "verify")
     # A verified account gets the same answer, so the form cannot be used to discover who has one.
     return {"status": "check_email", "email": email}
@@ -200,6 +214,8 @@ async def reset(request: Request, body: ResetIn):
 @router.patch("/profile")
 async def update_profile(body: Name, user=Depends(require_user)):
     row = await accounts.update_profile(user["id"], name=body.name, level=body.level, department=body.department)
+    await _set_department(user["id"], body.department_id)
+    row = await get_pool().fetchrow(f"SELECT {accounts.PUBLIC_FIELDS} FROM users WHERE id = $1", user["id"])
     return {"user": accounts.public_user(row)}
 
 

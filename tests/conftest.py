@@ -43,7 +43,7 @@ async def clean_tables(database):
     ratelimit.reset()
     async with db.get_pool().acquire() as conn:
         await conn.execute(
-            "TRUNCATE users, documents, unanswered_questions, audit_log RESTART IDENTITY CASCADE"
+            "TRUNCATE users, documents, unanswered_questions, audit_log, orgs, announcements RESTART IDENTITY CASCADE"
         )
     yield
 

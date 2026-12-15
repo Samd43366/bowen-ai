@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     MAX_QUESTION_CHARS: int = 1000
     GUEST_ASK_RATE_LIMIT: str = "6/minute"
     ASK_RATE_LIMIT: str = "20/minute"
+
+    # --- Announcements ---
+    POST_RATE_LIMIT: str = "10/hour"  # per sender
+    URGENT_RATE_LIMIT: str = "3/hour"  # urgent posts per sender
+    CONFIRM_REACH_OVER: int = 50  # a post reaching more people than this must be confirmed with the exact number
+    RESULTS_PORTAL_HOSTS: str = ""  # comma separated hosts a "results" notice may link to; empty = any https address
     AUTH_RATE_LIMIT: str = "10/minute"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=True)

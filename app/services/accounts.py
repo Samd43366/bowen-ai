@@ -20,7 +20,7 @@ _hasher = PasswordHasher()
 # Verified against when the email is unknown, so "no such user" costs the same as "wrong password".
 _DUMMY_HASH = _hasher.hash("not-a-real-password")
 
-PUBLIC_FIELDS = "id, email, name, role, level, department, email_verified"
+PUBLIC_FIELDS = "id, email, name, role, level, department, college_id, department_id, email_verified"
 
 
 class AccountError(Exception):
@@ -69,6 +69,8 @@ def public_user(row) -> dict:
         "role": row["role"],
         "level": row["level"],
         "department": row["department"],
+        "college_id": str(row["college_id"]) if row["college_id"] else None,
+        "department_id": str(row["department_id"]) if row["department_id"] else None,
     }
 
 

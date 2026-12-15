@@ -16,6 +16,8 @@ from app.limiter import limiter
 from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
 from app.routes.chat import router as chat_router
+from app.routes.notices import router as notices_router
+from app.routes.org import router as org_router
 from app.security import SecurityHeadersMiddleware, UploadLimitMiddleware
 from app.services import accounts
 
@@ -67,6 +69,8 @@ app.include_router(auth_router)
 app.include_router(chat_router)
 
 app.include_router(admin_router)
+app.include_router(org_router)
+app.include_router(notices_router)
 
 
 @app.get("/health")
